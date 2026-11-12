@@ -303,9 +303,15 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     # hwopus: libopus (BSD), same rule as OpenH264
     op = os.path.join(RT, 'opus', 'win' if target_win else 'lin')
     opus = os.path.isfile(os.path.join(op, 'libopus.a')) and backend in ('win32', 'x11', 'headless')
+    # local change: no static libopus.a here, so link the system libopus.so (Linux only)
+    opus_sys = not opus and not target_win and backend in ('x11', 'headless') and os.path.isfile('/usr/lib/libopus.so')
+    opus = opus or opus_sys
     # VP9 WebM movies: indexed from RomFS and decoded with libvpx (BSD), linked when runtime/vp9/<os>/libvpx.a exists
     vp = os.path.join(RT, 'vp9', 'win' if target_win else 'lin')
     vp9 = os.path.isfile(os.path.join(vp, 'libvpx.a')) and backend in ('win32', 'x11', 'headless')
+    # local change: no static libvpx.a here, so link the system libvpx.so (Linux only)
+    vp9_sys = not vp9 and not target_win and backend in ('x11', 'headless') and os.path.isfile('/usr/lib/libvpx.so')
+    vp9 = vp9 or vp9_sys
     cmd = [cc] + ([] if target_win else ['-std=gnu17']) + ['-O' + opt, '-w', '-fno-strict-aliasing', '-Wl,-S', '-I', RT, '-I', os.path.join(RT, 'bcn'), '-I', os.path.join(RT, 'spvc'), '-I', os.path.join(RT, 'oh264', 'include'), '-I', os.path.join(RT, 'opus', 'include')] + srcs + ['-o', out]
     if target_win and backend == 'win32': cmd += ['-DSWR_RECORD_AUDIO']
     if not h264: cmd += ['-DSWR_NO_H264']
@@ -318,8 +324,8 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     nvn_lin = os.path.join(HERE, 'build', 'nvn_lin', 'libnvn.a')   # tools/build_nvn.py --linux
     if not target_win and backend == 'x11' and os.path.isfile(nvn_lin) and not os.environ.get('SWR_NO_NVN'): cmd += ['-DSWR_HAVE_NVN', nvn_lin, '-lstdc++', '-ldl', '-lpthread']
     if h264: cmd += h264_libs
-    if opus: cmd += [os.path.join(op, 'libopus.a')]
-    if vp9: cmd += [os.path.join(vp, 'libvpx.a')]
+    if opus: cmd += ['-lopus'] if opus_sys else [os.path.join(op, 'libopus.a')]
+    if vp9: cmd += ['-lvpx'] if vp9_sys else [os.path.join(vp, 'libvpx.a')]
     if edenvk: cmd += evk_libs + (['-luuid', '-lole32', '-lshell32', '-lntdll'] if target_win else [])
     if spvc or h264 or edenvk:
         # static on Linux too, so the runtime doesn't depend on the libstdc++ version of the distro

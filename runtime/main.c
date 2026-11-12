@@ -502,11 +502,11 @@ int dladdr_name(void* pc, char* out, int n){ Dl_info i; if(dladdr(pc,&i) && i.dl
    voice_resources, effects, mixes, sinks, performance, splitter, render_info, pad[4], total */
 int audren_update(SvcObj* o, IpcCtx* c){
   u64 ia=0,is=0,oa=0,os=0; buf_in(c,0,&ia,&is); buf_out(c,0,&oa,&os);
-  if(!ia || !oa || is<0x40 || is>(64ull<<20) || ia>=AS_SIZE || is>AS_SIZE-ia || oa>=AS_SIZE || os>AS_SIZE-oa) return RC(153,4);
+  if(!ia || !oa || is<0x40 || is>(64ull<<20) || ia>=AS_SIZE || is>AS_SIZE-ia || oa>=AS_SIZE || os>AS_SIZE-oa){ static int e1; if(e1++<3) LOG("audren DIAG: update rejected (bounds) ia=%llx is=%llu oa=%llx os=%llu\n",(unsigned long long)ia,(unsigned long long)is,(unsigned long long)oa,(unsigned long long)os); return RC(153,4); }
   u8* in=GP(ia); u8* out=GP(oa);
   u32 ih[16]; memcpy(ih,in,64);
   u64 sections=0; for(int k=1;k<=10;k++) sections+=ih[k];
-  if(sections>is-0x40) return RC(153,4);
+  if(sections>is-0x40){ static int e2; if(e2++<3) LOG("audren DIAG: update rejected (sections %llu > %llu) hdr %x %x %x %x %x %x %x %x %x %x %x\n",(unsigned long long)sections,(unsigned long long)(is-0x40),ih[0],ih[1],ih[2],ih[3],ih[4],ih[5],ih[6],ih[7],ih[8],ih[9],ih[10]); return RC(153,4); }
   u32 rev=ih[0]; int revn=(int)((rev>>24)&0xFF)-'0'; if(revn<0) revn=0;
   u32 behav=ih[1], mp=ih[2], vo=ih[3], vr=ih[4], ef=ih[5];
   u32 npools=mp/0x20, nvoices=vo/0x170, neff=ef/0xC0, nsinks=ih[7]/0x140;
@@ -522,7 +522,7 @@ int audren_update(SvcObj* o, IpcCtx* c){
       LOG("audren: input strides voice %#x effect %#x, sinks %u (input %u bytes)\n",vstride,estride,nsinks,ih[7]); } }
   u8* p=in+0x40+behav;
   u8* pools_in=p; p+=mp; u8* resources_in=p; p+=vr; u8* voices_in=p; p+=vo; u8* eff_in=p;
-  if(nvoices>4096 || npools>4096 || neff>4096 || nsinks>64) return RC(153,4);
+  if(nvoices>4096 || npools>4096 || neff>4096 || nsinks>64){ static int e3; if(e3++<3) LOG("audren DIAG: update rejected (counts) pools %u voices %u effects %u sinks %u\n",npools,nvoices,neff,nsinks); return RC(153,4); }
   int eff_v2 = revn>=9;
   u32 o_mp=npools*0x10, o_vo=nvoices*0x10, o_ef=neff*(eff_v2? 0x90 : 0x10), o_sk=nsinks*0x20, o_pf=0x10, o_bh=0xB0, o_ri= revn>=5? 0x10 : 0;
   u32 oh[16]; memset(oh,0,sizeof oh);

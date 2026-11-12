@@ -3,6 +3,7 @@
    Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen. */
 /* What the NVN layer (runtime/nvn, renderer=vulkan) expects from the runtime around it: frame pacing, timing and a
    few debug hooks. The debug ones (watchpoints, breakpoints, trace spans, flight recorder) do nothing here. */
+#define _GNU_SOURCE
 #include "rt.h"
 #ifdef _WIN32
 #include <windows.h>

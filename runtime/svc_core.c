@@ -6,6 +6,7 @@
 #include "audio.h"
 #include <math.h>
 
+int ipc_warn_once(const char* name, u32 cmd);
 KShmem* kshmem_new(u64 size, const char* name);
 u8* kshmem_ptr(KShmem* s);
 
@@ -524,7 +525,7 @@ static int profile_disp(SvcObj* o, IpcCtx* c){
   switch(c->cmd){
     case 0: case 1: {
       if(c->cmd==0){ u64 a,s; buf_out(c,0,&a,&s); if(a){ memset(GP(a),0,s); } }
-      u8 base[0x38]; memset(base,0,sizeof base); memcpy(base,g_user_id,16); u64 ts=1600000000; memcpy(base+0x10,&ts,8); strcpy((char*)base+0x18,"Player");
+      u8 base[0x38]; memset(base,0,sizeof base); memcpy(base,g_user_id,16); u64 ts=1600000000; memcpy(base+0x10,&ts,8); snprintf((char*)base+0x18,0x20,"%s",g_opt_swkbd[0]? g_opt_swkbd : "Player");   /* nickname: keyboard_text= in the ini */
       outbytes(c,base,0x38); return 0; }
     case 10: out32(c,0); return 0;
     case 11: out32(c,0); return 0;
@@ -660,6 +661,11 @@ static int nifm_gen(SvcObj* o, IpcCtx* c){ (void)o;
 static int nifm_disp(SvcObj* o, IpcCtx* c){ if(c->cmd==4||c->cmd==5){ out_obj(c,svcobj_new("IGeneralService",nifm_gen,0)); return 0; } return quiet_ok(o,c); }
 
 static SvcObj* new_nifm(void){ return svcobj_new("nifm",nifm_disp,0); }
+/* btm:u cmd 0 hands out IBtmUserCore; nn::btm::user::InitializeBtmUserInterface aborts if it gets nothing (Let's Go) */
+/* the Acquire*Event commands answer a bool and an event handle */
+static int btm_core(SvcObj* o, IpcCtx* c){ switch(c->cmd){ case 0: case 17: case 26: case 33: { KEvent* e=kevent_new("btm",0); out32(c,1); out_copy_h(c,ev_handle(e)); return 0; } } return quiet_ok(o,c); }
+static int btm_disp(SvcObj* o, IpcCtx* c){ if(c->cmd==0){ out_obj(c,svcobj_new("IBtmUserCore",btm_core,0)); return 0; } return quiet_ok(o,c); }
+static SvcObj* new_btm(void){ return svcobj_new("btm",btm_disp,0); }
 
 static int friend_svc(SvcObj* o, IpcCtx* c){ (void)o; if(c->cmd==0){ out_copy_h(c,ev_handle(kevent_new("friend",0))); return 0; } if(c->cmd>=10100 && c->cmd<=10102){ out32(c,0); return 0; } return 0; }
 
@@ -1176,7 +1182,7 @@ void svc_core_init(void){
   svc_register("ldr:ro",new_ro); svc_register("ro:1",new_ro);
   svc_register("chat:u",new_chat_u);
   svc_register("lm",new_lm); svc_register("pctl",new_pctl); svc_register("pctl:a",new_pctl); svc_register("pctl:s",new_pctl); svc_register("pctl:r",new_pctl);
-  svc_register("nifm:u",new_nifm); svc_register("nifm:a",new_nifm); svc_register("nifm:s",new_nifm);
+  svc_register("btm:u",new_btm); svc_register("nifm:u",new_nifm); svc_register("nifm:a",new_nifm); svc_register("nifm:s",new_nifm);
   svc_register("friend:u",new_friend); svc_register("friend:a",new_friend); svc_register("friend:v",new_friend);
   svc_register("ns:am2",new_ns); svc_register("ns:ec",new_ns); svc_register("ns:rid",new_ns); svc_register("ns:rt",new_ns); svc_register("ns:web",new_ns); svc_register("ns:ro",new_ns);
   svc_register("aud:u",new_aud_u); svc_register("audren:u",new_audren); svc_register("audout:u",new_audout); svc_register("audin:u",new_audout); svc_register("hwopus",new_hwopus);

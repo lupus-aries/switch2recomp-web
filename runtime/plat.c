@@ -19,7 +19,7 @@ void logf_(int lvl, const char* fmt, ...){
   char buf[2048]; va_list ap; va_start(ap,fmt); vsnprintf(buf,sizeof buf,fmt,ap); va_end(ap);
   { FILE* rf=g_log_redirect; if(rf){ fputs(buf,rf); return; } }
   static u64 t0; u64 now=plat_ns(); if(!t0) t0=now;
-  char tb[24]; snprintf(tb,sizeof tb,"[%7.2f] ",(double)(now-t0)/1e9);
+  char tb[24]; snprintf(tb,sizeof tb,"[%9.4f] ",(double)(now-t0)/1e9);   /* 0.1 ms: frame timing needs finer than 10 ms */
   pm_lock(&g_logm);
   if(!g_logf){ char p[1200]; snprintf(p,sizeof p,"%s%s.log",g_exedir,g_exename[0]?g_exename:"switchrecomp"); g_logf=fopen(p,"w"); }
   if(g_logf){ static int bol=1; if(bol) fputs(tb,g_logf); fputs(buf,g_logf); size_t L=strlen(buf); bol= L && buf[L-1]=='\n'; fflush(g_logf); }
@@ -638,5 +638,27 @@ int plat_addr_module(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr
   *off= di.dli_saddr? a-(u64)(uintptr_t)di.dli_saddr : a-(u64)(uintptr_t)di.dli_fbase; return 1; }
 int plat_addr_base(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
   const char* b=strrchr(di.dli_fname,'/'); snprintf(name,n,"%s",b? b+1 : di.dli_fname); *off=a-(u64)(uintptr_t)di.dli_fbase; return 1; }
-int plat_text_input(const u16* def, u16* out, int max){ (void)def; (void)out; (void)max; return -1; }
+/* no text box on linux: ask with kdialog (zenity if there is none). the answer is UTF-8, converted to UTF-16 (BMP only).
+   cancel or empty = -1, the game keeps the default text */
+int plat_text_input(const u16* def, u16* out, int max){
+  char d[256]; int n=0;
+  for(int i=0;def[i] && n<240;i++){ u32 c=def[i]; if(c=='\'' || c=='\\' || c<32) c=' ';
+    if(c<0x80) d[n++]=(char)c; else if(c<0x800){ d[n++]=(char)(0xC0|(c>>6)); d[n++]=(char)(0x80|(c&0x3F)); }
+    else { d[n++]=(char)(0xE0|(c>>12)); d[n++]=(char)(0x80|((c>>6)&0x3F)); d[n++]=(char)(0x80|(c&0x3F)); } }
+  d[n]=0;
+  /* the game window is fullscreen, so the dialog is attached to it (transient): the window manager then keeps it on top
+     and gives it the keyboard focus. the symbol only exists in the x11 backend */
+  extern unsigned long swr_x11_window(void) __attribute__((weak));
+  char att[48]=""; if(swr_x11_window && swr_x11_window()) snprintf(att,sizeof att,"--attach %lu ",swr_x11_window());
+  char cmd[900]; snprintf(cmd,sizeof cmd,"if command -v kdialog >/dev/null; then kdialog %s--title 'Pokemon' --inputbox 'Nome:' '%s'; else zenity --entry --title='Pokemon' --text='Nome:' --entry-text='%s'; fi 2>/dev/null",att,d,d);
+  FILE* f=popen(cmd,"r"); if(!f) return -1;
+  char b[256]; if(!fgets(b,sizeof b,f)) b[0]=0; int rc=pclose(f);
+  size_t L=strlen(b); while(L && (b[L-1]=='\n' || b[L-1]=='\r')) b[--L]=0;
+  if(rc!=0 || !b[0]) return -1;
+  int k=0; const unsigned char* q=(const unsigned char*)b;
+  while(*q && k<max){ u32 cp=*q++;
+    if(cp>=0xE0 && q[0] && q[1]){ cp=((cp&0x0F)<<12)|((q[0]&0x3F)<<6)|(q[1]&0x3F); q+=2; }
+    else if(cp>=0xC0 && q[0]){ cp=((cp&0x1F)<<6)|(q[0]&0x3F); q++; }
+    out[k++]=(u16)cp; }
+  out[k]=0; return k; }
 #endif
