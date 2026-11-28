@@ -10,6 +10,8 @@
 #include "glq.h"
 #if defined(__x86_64__) || defined(__i386__)
 #define cpu_relax() __builtin_ia32_pause()
+#elif defined(__EMSCRIPTEN__)
+#define cpu_relax() ((void)0)
 #else
 #define cpu_relax() __asm__ volatile("yield")
 #endif

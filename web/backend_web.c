@@ -1,0 +1,31 @@
+/* SwitchRecomp web backend - window, input and GL context for the browser build.
+   GL calls go to wgl (web/wgl_*.c), which runs on the glq replay thread */
+#include "rt.h"
+#include "gpu.h"
+static volatile int g_ww=1280, g_wh=720;
+static int g_seconds=0, g_maxframes=-1; static u64 g_start;
+u64 g_web_swaps;
+
+void backend_ini(const char* k, const char* v){
+  if(!strcmp(k,"seconds")) g_seconds=atoi(v);
+  else if(!strcmp(k,"frames")) g_maxframes=atoi(v);
+}
+int backend_vk_window(void** d, void** s, int* w, int* h){ (void)d;(void)s;(void)w;(void)h; return 0; }
+int video_has_gl(void){ return 1; }
+void video_init(const char* title){ (void)title; g_start=plat_ns(); extern void gpu_gl_start(void); gpu_gl_start(); }
+int backend_gl_create(void){ return 1; }
+extern void* wgl_proc(const char*);
+void* backend_gl_proc(const char* n){ return wgl_proc(n); }
+void backend_gl_swap(void){ g_web_swaps++; }
+int backend_gl_worker_current(void){ return 0; }
+void backend_window_size(int* w, int* h){ *w=g_ww; *h=g_wh; }
+void video_present_rgba(const u32* px, int w, int h, int stride){ extern void gpu_gl_present_cpu(const u32*,int,int,int); gpu_gl_present_cpu(px,w,h,stride); }
+void video_poll(void){ }
+void frontend_frame(void){
+  u64 el=plat_ns()-g_start;
+  if((g_maxframes>=0 && g_frames>=g_maxframes) || (g_seconds && el>=(u64)g_seconds*1000000000ull)){
+    fprintf(stderr,"\nframes=%d swaps=%llu\n",g_frames,(unsigned long long)g_web_swaps);
+    extern void save_hints(void); save_hints(); fflush(NULL); _exit(0); }
+}
+int backend_glq_ok(void){ return 1; }
+unsigned long swr_x11_window(void){ return 0; }
