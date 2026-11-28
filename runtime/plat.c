@@ -498,10 +498,18 @@ int g_ww_ok;
 
 int plat_ww_collect(u8* base, u64 size, void (*cb)(u64)){ (void)base; (void)size; (void)cb; return -1; }
 
+#if defined(__EMSCRIPTEN__)
+/* web: no page protection. the guest window is one calloc'ed block of wasm64 memory (fresh pages are zero and
+   only cost memory once touched); decommit zeroes instead of unmapping */
+u8* plat_vm_reserve(u64 size){ return (u8*)calloc(1,size); }
+void plat_vm_readonly(u8* p, u64 size){ (void)p; (void)size; }
+int plat_vm_commit(u8* p, u64 size){ (void)p; (void)size; return 0; }
+#else
 u8* plat_vm_reserve(u64 size){ void* p=mmap(NULL,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0); return p==MAP_FAILED? NULL : (u8*)p; }
 
 void plat_vm_readonly(u8* p, u64 size){ mprotect(p,size,PROT_READ); }
 int plat_vm_commit(u8* p, u64 size){ return mprotect(p,size,PROT_READ|PROT_WRITE); }
+#endif
 /* renderer=vulkan (the NVN layer): the game's addresses become the host's. Linux keeps the exe and libraries far above
    128 GB, so the range is normally free; MAP_FIXED_NOREPLACE never takes over a mapping that is there */
 int plat_identity_early(void){
@@ -516,7 +524,11 @@ int plat_identity_early(void){
     else LOG("memory: page 0 mapped (NULL reads give 0)\n"); }
   g_identity_mem=1; return 1; }
 
+#if defined(__EMSCRIPTEN__)
+void plat_vm_decommit(u8* p, u64 size){ memset(p,0,size); }
+#else
 void plat_vm_decommit(u8* p, u64 size){ madvise(p,size,MADV_DONTNEED); mprotect(p,size,PROT_NONE); }
+#endif
 
 void* plat_dl_open(const char* path){ return dlopen(path,RTLD_NOW|RTLD_LOCAL); }
 

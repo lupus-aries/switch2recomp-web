@@ -6,12 +6,22 @@
 #include "rt.h"
 
 u8* g_mem;
+#if defined(__EMSCRIPTEN__)
+/* web layout (rt.h): heap 1-7 GB, alias 7-11 GB, stacks 11-12 GB, kernel 12-13 GB */
+u64 g_heap_size, g_heap_max = 0x100000000ull;   /* heap cap: 4 GB */
+u64 g_alias_size=0x100000000ull, g_stack_base=0x2C0000000ull, g_kern_base=0x300000000ull, g_kern_end=0x340000000ull;
+int g_as36;
+u64 g_heap_region=0x180000000ull, g_alias_base=0x1C0000000ull;
+void mem_layout_nx2(void){ }
+void mem_layout_36bit(void){ g_as36=1; }
+#else
 u64 g_heap_size, g_heap_max = 0x180000000ull;   /* heap cap: 6 GB */
 u64 g_alias_size=0x1000000000ull, g_stack_base=0x1300000000ull, g_kern_base=0x1400000000ull, g_kern_end=0x1800000000ull;
 int g_as36;
 u64 g_heap_region=0x200000000ull, g_alias_base=0x300000000ull;
 void mem_layout_nx2(void){ if(g_as36) return; g_heap_region=0x300000000ull; g_alias_base=0x400000000ull; g_alias_size=0xF00000000ull; }
 void mem_layout_36bit(void){ g_as36=1; g_alias_size=0xA00000000ull; g_stack_base=0xD00000000ull; g_kern_base=0xE00000000ull; g_kern_end=0x1000000000ull; }
+#endif
 
 static MemBlock* blk; static int nblk, capblk;
 static PMutex g_memlock;

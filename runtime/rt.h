@@ -95,9 +95,17 @@ void logf_(int lvl, const char* fmt, ...);
 void fatal(const char* fmt, ...);
 
 /* ======================================================= address space */
+#if defined(__EMSCRIPTEN__)
+/* web: wasm64 memory is one flat block (16 GB max in browsers), so the guest gets a compact layout under 13 GB.
+   the game only sees these through svcGetInfo, see mem.c for the region values */
+#define AS_SIZE        0x340000000ull
+#define AS_BASE        0x08000000ull
+#define HEAP_BASE      0x40000000ull
+#else
 #define AS_SIZE        0x2000000000ull
 #define AS_BASE        0x08000000ull
 #define HEAP_BASE      0x100000000ull
+#endif
 /* Switch 2 games get a 12 GB heap region (they ask for ~9 GB at boot); the alias region then starts 4 GB higher and
    ends where it did, so the stack and TLS don't move */
 extern u64 g_heap_region, g_alias_base;
