@@ -156,10 +156,18 @@ static V9Vid* v9_load(const char* path){
   V9Vid* V=NULL; for(int i=0;i<V9N;i++){ if(!g_v9[i].path){ V=&g_v9[i]; break; } }
   if(!V){ V=&g_v9[0]; for(int i=1;i<V9N;i++) if(g_v9[i].used<V->used) V=&g_v9[i]; if(V==g_v9act) g_v9act=NULL; v9_unbind_video(V); v9_free(V); }
   V->path=path; V->cur=V->dec_cur=V->last_visible=-1; V->used=++g_v9clk;
+#if defined(__EMSCRIPTEN__)
+  /* web: the romfs is on the server */
+  extern u8* web_romfs_load(const char*, u64*); u64 wl=0; V->data=web_romfs_load(path,&wl);
+  if(!V->data){ LOG("video: cannot open %s\n",path); return V; }
+  if(wl<64 || wl>(300ull<<20)){ free(V->data); V->data=NULL; return V; }
+  long len=(long)wl;
+#else
   FILE* f=fopen(path,"rb"); if(!f){ LOG("video: cannot open %s\n",path); return V; }
   fseek(f,0,SEEK_END); long len=ftell(f); fseek(f,0,SEEK_SET);
   if(len<64 || len>(300l<<20)){ fclose(f); return V; }
   V->data=malloc((size_t)len); if(!V->data || fread(V->data,1,(size_t)len,f)!=(size_t)len){ fclose(f); free(V->data); V->data=NULL; return V; } fclose(f);
+#endif
   V->dlen=(u64)len;
   V9P S; memset(&S,0,sizeof S); S.V=V; v9_walk(&S,V->data,V->data+V->dlen,0);
   LOG("video: VP9 file %s: %u frames indexed (track %u)\n",path,V->nfr,(unsigned)S.vtrack);

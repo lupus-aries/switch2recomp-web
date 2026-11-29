@@ -185,6 +185,15 @@ static int web_romfs_read(int file, const char* rel, u64 off, u8* d, u64 n){
     memcpy(d,wb[hit].data+bo,m); d+=m; off+=m; n-=m; }
   return 0; }
 #endif
+#if defined(__EMSCRIPTEN__)
+/* a whole romfs file by its host path (vp9video.inc reads movies this way) */
+u8* web_romfs_load(const char* path, u64* len){
+  for(int k=0;k<nrfiles;k++) if(!strcmp(rfiles[k].path,path)){
+    u8* d=malloc(rfiles[k].size? rfiles[k].size : 1); if(!d) return NULL;
+    pm_lock(&g_romlock); int r=web_romfs_read(k,rfiles[k].path+g_romdir_len+1,0,d,rfiles[k].size); pm_unlock(&g_romlock);
+    if(r<0){ free(d); return NULL; } *len=rfiles[k].size; return d; }
+  return NULL; }
+#endif
 int romfs_read(u64 off, void* dst, u64 size){
   u8* d=dst;
   if(rraw){ pm_lock(&g_romlock); int r=plat_pread(rraw,d,size,off); pm_unlock(&g_romlock); return r<0? -1 : 0; }
@@ -233,6 +242,10 @@ typedef struct { FILE* f; char path[1100]; u32 mode; } FileData;
 
 typedef struct { PDir d; int ok; u32 filter; char path[1100]; int done; } DirData;
 
+#if defined(__EMSCRIPTEN__)
+EM_JS(void, web_save_commit_js, (double root), { postMessage({ cmd: 9, handler: 'swrSaveCommit', args: [UTF8ToString(root)] }); });
+static void web_save_commit(const char* root){ web_save_commit_js((double)(uintptr_t)root); }
+#endif
 static void read_path(IpcCtx* c, int idx, char* out, u32 max){
   u64 a,s; if(!buf_xs(c,idx,&a,&s) || !a){ buf_in(c,idx,&a,&s); }
   u32 n=0; if(a){ const char* p=(const char*)GP(a); while(n<max-1 && n<0x300 && p[n]){ out[n]=p[n]; n++; } } out[n]=0; }
@@ -325,7 +338,11 @@ static int fs_disp(SvcObj* o, IpcCtx* c){
       if(!plat_is_dir(hp)){ fs_miss("OpenDirectory",p); return FS_NOTFOUND; }
       SvcObj* d=svcobj_new("IDirectory",dir_disp,sizeof(DirData)); DirData* dd=d->data; dd->filter=in32(c,0); if(!dd->filter) dd->filter=3; strcpy(dd->path,hp);
       dd->ok=!plat_dir_open(&dd->d,hp); d->destroy=dir_destroy; out_obj(c,d); return 0; }
-    case 10: return 0;
+    case 10:
+#if defined(__EMSCRIPTEN__)
+      web_save_commit(fs->root);   /* the page copies the save folder to IndexedDB */
+#endif
+      return 0;
     case 11: out64(c,4ull<<30); return 0;
     case 12: out64(c,8ull<<30); return 0;
     case 14: { u8 z[0x20]; memset(z,0,sizeof z); outbytes(c,z,0x20); return 0; }

@@ -57,6 +57,15 @@ static int host_open(void){ WAVEFORMATEX f; memset(&f,0,sizeof f); f.wFormatTag=
     if(waveOutPrepareHeader(device,&hdr[i],sizeof hdr[i])){ device_close(); return 0; }}
   LOG("audio: Windows waveOut, 48000 Hz stereo PCM16 enabled\n"); return 1;
 }
+#elif defined(__EMSCRIPTEN__)
+/* web: a ring of float stereo frames in wasm memory that an AudioWorklet on the page reads (web/shell.html).
+   static, so it sits low in the memory every view of it covers */
+#include <emscripten.h>
+#define WEB_RING 16384u
+static float g_web_ring[WEB_RING*2]; static volatile u32 g_web_wr, g_web_rd;
+EMSCRIPTEN_KEEPALIVE void* swr_web_audio(void){ static u64 info[4]; info[0]=(u64)(uintptr_t)g_web_ring; info[1]=WEB_RING; info[2]=(u64)(uintptr_t)&g_web_wr; info[3]=(u64)(uintptr_t)&g_web_rd; return info; }
+static void device_close(void){}
+static int host_open(void){ LOG("audio: web output (AudioWorklet ring, 48000 Hz stereo)\n"); return 1; }
 #else
 /* SDL2 is optional and loaded at run time, same as the linux controller backend */
 typedef struct { int freq; u16 format; u8 channels,silence; u16 samples,padding; u32 size; void(*callback)(void*,u8*,int); void* userdata; } AudioSpec;
@@ -75,7 +84,17 @@ static int host_open(void){ sdl_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW|RTLD_LOCA
 static void host_write(const float* samples,unsigned frames){
   if(!frames || frames>SWR_AUDIO_FRAMES) return;
   pm_lock(&host_lock); if(!host_tried){ host_tried=1; host_ready=host_open(); }if(!host_ready){ pm_unlock(&host_lock); return; }
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+  { /* ~100 ms ahead at most; with the page not playing yet (no click so far) the frames are dropped */
+    for(int w=0; w<200 && g_web_wr-__atomic_load_n(&g_web_rd,__ATOMIC_ACQUIRE)>4800u && !audio_stopping(); w++) plat_sleep_ns(1000000);
+    host_gain=swr_audio_gain(samples,frames,host_gain);
+    u32 wr=g_web_wr;
+    if(wr-__atomic_load_n(&g_web_rd,__ATOMIC_ACQUIRE)+frames<=WEB_RING){
+      for(unsigned i=0;i<frames;i++){ u32 j=(wr+i)&(WEB_RING-1); for(int c=0;c<2;c++){ float x=samples[2*i+c]*host_gain; if(!isfinite(x)) x=0; if(x>1) x=1; if(x<-1) x=-1; g_web_ring[2*j+c]=x; } }
+      __atomic_store_n(&g_web_wr,wr+frames,__ATOMIC_RELEASE); }
+    pm_unlock(&host_lock); return; }
+  i16 dst[2];   /* not reached: the shared code below needs it to compile */
+#elif defined(_WIN32)
   unsigned k=host_next; WAVEHDR* h=&hdr[k];
   /* the output worker holds on to this packet until the device has a free slot */
   while((h->dwFlags&WHDR_INQUEUE) && !(h->dwFlags&WHDR_DONE) && !audio_stopping()) plat_sleep_ns(1000000);
@@ -96,7 +115,7 @@ static void host_write(const float* samples,unsigned frames){
     plat_sleep_ns(5000000);
   }
   if(!r) host_next=(k+1)%HOST_N;
-#else
+#elif !defined(__EMSCRIPTEN__)
   while(sdl.queue(device,dst,frames*4)!=0 && !audio_stopping()) plat_sleep_ns(5000000);
 #endif
   pm_unlock(&host_lock);

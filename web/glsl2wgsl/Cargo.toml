@@ -1,0 +1,15 @@
+[package]
+name = "glsl2wgsl"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+naga = { version = "30", features = ["glsl-in", "wgsl-out"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"

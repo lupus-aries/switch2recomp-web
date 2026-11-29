@@ -24,7 +24,7 @@
   window.Module = {
     arguments: ['/game/game'],
     swrDebugPresent: qs.has('dbgpresent'),
-    swrRomfsUrl: base + 'romfs/', swrG2W: base + 'glsl2wgsl.wasm',
+    swrRomfsUrl: base + (qs.get('romfs') || 'disc/romfs/'), swrG2W: base + 'glsl2wgsl.wasm',
     print: log, printErr: log,
     swrFrame: function (bmp) { if (cv.width != bmp.width || cv.height != bmp.height) { cv.width = bmp.width; cv.height = bmp.height; } ctx.drawImage(bmp, 0, 0); bmp.close(); Module.swrFrames = (Module.swrFrames || 0) + 1;
       if (qs.has('debug') && Module.swrFrames % 300 == 1) { var d = ctx.getImageData(cv.width >> 1, cv.height >> 1, 1, 1).data; log('frame ' + Module.swrFrames + ' center ' + Array.from(d).join(',')); } },
@@ -33,6 +33,7 @@
       Module.addRunDependency('swr-files');
       (async function () {
         var files = [['/game/game.ini', await getBin(base + 'game.ini')], ['/game/game_data/romfs.list', await getBin(base + 'romfs.list')]];
+        var kept = null; try { kept = await idbGet(saveKey()); } catch (e) { log('saves: IndexedDB unavailable (' + e + ')'); }
         var ex = (await getText(base + 'exefs.txt')).split('\n').filter(Boolean);
         for (var n of ex) files.push(['/game/game_data/exefs/' + n, await getBin(base + 'exefs/' + n)]);
         // system font (nn::pl): the runtime's fallback path; a real Switch font in fonts/ next to the page wins
@@ -41,10 +42,73 @@
           var FS = Module.FS;
           for (var d of ['/game', '/game/game_data', '/game/game_data/exefs', '/game/game_data/romfs', '/game/game_data/save', '/usr', '/usr/share', '/usr/share/fonts', '/usr/share/fonts/TTF']) try { FS.mkdir(d); } catch (e) {}
           for (var f of files) FS.writeFile(f[0], f[1]);
+          if (kept && kept.files) { for (var e of kept.files) { if (e[1] === null) { try { FS.mkdir(e[0]); } catch (x) {} } else FS.writeFile(e[0], e[1]); } log('save: restored ' + kept.files.length + ' entries from ' + new Date(kept.at).toLocaleString()); }
+          Module.swrReady = true;
         });
         Module.removeRunDependency('swr-files');
       })().catch(e => { log('load failed: ' + e); });
     }],
+  };
+  // input: keyboard like the desktop build (X/Space=A, Z=B, C=X, V=Y, Q/E=L/R, 1/3=ZL/ZR, Enter=+, Backspace=-,
+  // arrows = d-pad, WASD = left stick, IJKL = right stick) + the first gamepad (standard mapping, by position)
+  var KEYS = { KeyX: 0, Space: 0, KeyZ: 1, KeyC: 2, KeyV: 3, KeyQ: 6, KeyE: 7, Digit1: 8, Digit3: 9, Enter: 10, NumpadEnter: 10, Backspace: 11,
+    ArrowLeft: 12, ArrowUp: 13, ArrowRight: 14, ArrowDown: 15, KeyA: 40, KeyW: 41, KeyD: 42, KeyS: 43, KeyJ: 44, KeyI: 45, KeyL: 46, KeyK: 47 };
+  var GP = [1, 0, 3, 2, 6, 7, 8, 9, 11, 10, 4, 5, 13, 15, 12, 14];   // standard button index -> Switch bit
+  var held = 0n;
+  addEventListener('keydown', e => { var b = KEYS[e.code]; if (b === undefined) return; held |= 1n << BigInt(b); e.preventDefault(); });
+  addEventListener('keyup', e => { var b = KEYS[e.code]; if (b === undefined) return; held &= ~(1n << BigInt(b)); e.preventDefault(); });
+  addEventListener('blur', () => { held = 0n; });
+  function inputLoop() {
+    requestAnimationFrame(inputLoop);
+    if (!Module.swrInput) { try { if (Module.swrReady) Module.swrInput = Number(Module._swr_web_input()); } catch (e) {} if (!Module.swrInput) return; }
+    var bits = held & 0xFFFFn, ax = (n, p) => ((held >> BigInt(p)) & 1n ? 32767 : 0) - ((held >> BigInt(n)) & 1n ? 32767 : 0);
+    var lx = ax(40, 42), ly = ax(43, 41), rx = ax(44, 46), ry = ax(47, 45);
+    var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (var g of pads) { if (!g || g.mapping != 'standard') continue;
+      g.buttons.forEach((b, i) => { if (b.pressed && GP[i] !== undefined) { bits |= 1n << BigInt(GP[i]); startAudio(); } });
+      var dz = v => Math.abs(v) < 0.15 ? 0 : Math.round(v * 32767);
+      if (dz(g.axes[0]) || dz(g.axes[1])) { lx = dz(g.axes[0]); ly = -dz(g.axes[1]); }
+      if (dz(g.axes[2]) || dz(g.axes[3])) { rx = dz(g.axes[2]); ry = -dz(g.axes[3]); }
+      break; }
+    var p = Module.swrInput; HEAPU32_set(p, Number(bits & 0xFFFFFFFFn), Number(bits >> 32n), lx, ly, rx, ry);
+  }
+  function HEAPU32_set(p, lo, hi, lx, ly, rx, ry) { var b = new DataView(Module.HEAPU8.buffer); b.setUint32(p, lo, true); b.setUint32(p + 4, hi, true); b.setInt32(p + 8, lx, true); b.setInt32(p + 12, ly, true); b.setInt32(p + 16, rx, true); b.setInt32(p + 20, ry, true); }
+  requestAnimationFrame(inputLoop);
+  // sound: an AudioWorklet reads the runtime's ring (runtime/audio.c) straight from wasm memory. browsers only
+  // start audio after a user gesture, so it opens on the first key, click or gamepad button
+  var audio = null;
+  function startAudio() {
+    if (audio || !Module.swrReady) return;
+    var info = Number(Module._swr_web_audio()), dv = new DataView(Module.HEAPU8.buffer);
+    var a = { ring: Number(dv.getBigUint64(info, true)), n: Number(dv.getBigUint64(info + 8, true)), wr: Number(dv.getBigUint64(info + 16, true)), rd: Number(dv.getBigUint64(info + 24, true)) };
+    var code = `class P extends AudioWorkletProcessor { constructor(o) { super(); var d = o.processorOptions; this.f = new Float32Array(d.buf, d.ring, d.n * 2); this.w = new Uint32Array(d.buf, d.wr, 1); this.r = new Uint32Array(d.buf, d.rd, 1); this.n = d.n; }
+      process(_, out) { var L = out[0][0], R = out[0][1], wr = Atomics.load(this.w, 0), rd = Atomics.load(this.r, 0), k = 0;
+        for (; k < L.length && rd != wr; k++, rd = (rd + 1) >>> 0) { var j = (rd & (this.n - 1)) * 2; L[k] = this.f[j]; R[k] = this.f[j + 1]; }
+        for (; k < L.length; k++) { L[k] = 0; R[k] = 0; }
+        Atomics.store(this.r, 0, rd); return true; } }
+      registerProcessor('swr-out', P);`;
+    log('audio: starting'); audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    audio.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))).then(() => {
+      var node = new AudioWorkletNode(audio, 'swr-out', { outputChannelCount: [2], processorOptions: { buf: Module.HEAPU8.buffer, ring: a.ring, n: a.n, wr: a.wr, rd: a.rd } });
+      node.connect(audio.destination); audio.resume(); log('audio: running');
+    }).catch(e => log('audio: ' + e));
+  }
+  for (var ev of ['keydown', 'pointerdown']) addEventListener(ev, startAudio);
+  // saves: the runtime keeps them under /game/game_data/save; on every commit (IFileSystem::Commit) the folder is
+  // copied to IndexedDB, and it comes back from there before the game starts. key: the page's folder, or swrSaveKey
+  var SAVE_ROOT = '/game/game_data/save';
+  function saveKey() { return Module.swrSaveKey || qs.get('save') || location.pathname.replace(/\/[^/]*$/, ''); }
+  function idb() { return new Promise((ok, no) => { var r = indexedDB.open('switchrecomp-web', 1); r.onupgradeneeded = () => r.result.createObjectStore('saves'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+  function idbGet(k) { return idb().then(db => new Promise((ok, no) => { var r = db.transaction('saves').objectStore('saves').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); })); }
+  function idbPut(k, v) { return idb().then(db => new Promise((ok, no) => { var t = db.transaction('saves', 'readwrite'); t.objectStore('saves').put(v, k); t.oncomplete = () => ok(); t.onerror = () => no(t.error); })); }
+  function walk(FS, dir, out) { for (var n of FS.readdir(dir)) { if (n == '.' || n == '..') continue; var p = dir + '/' + n, st = FS.stat(p); if (FS.isDir(st.mode)) { out.push([p, null]); walk(FS, p, out); } else out.push([p, FS.readFile(p)]); } return out; }
+  var saveTimer = 0;
+  Module.swrSaveCommit = function () {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      try { var files = walk(Module.FS, SAVE_ROOT, []); idbPut(saveKey(), { at: Date.now(), files: files }).then(() => { log('save: ' + files.length + ' entries kept in this browser'); if (parent !== window) parent.postMessage({ type: 'save', state: 'local-only' }, '*'); }); }
+      catch (e) { log('save failed: ' + e); }
+    }, 500);
   };
   window.__dumps = []; Module.swrDump = function (name, bmp) { var c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0); window.__dumps.push([name, c.toDataURL('image/png')]); };
   var s = document.createElement('script'); s.src = 'game.js?' + ['wgldump', 'wgltex', 'wglsrc'].filter(k => qs.has(k)).map(k => k + '=' + (qs.get(k) || 1)).join('&'); document.body.appendChild(s);

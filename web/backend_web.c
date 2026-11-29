@@ -21,7 +21,17 @@ void backend_gl_swap(void){ g_web_swaps++; wglj_present(); }
 int backend_gl_worker_current(void){ return 0; }
 void backend_window_size(int* w, int* h){ *w=g_ww; *h=g_wh; }
 void video_present_rgba(const u32* px, int w, int h, int stride){ extern void gpu_gl_present_cpu(const u32*,int,int,int); gpu_gl_present_cpu(px,w,h,stride); }
-void video_poll(void){ }
+/* input from the page (main thread writes it, see shell.html): Switch button bits + sticks */
+typedef struct { volatile u64 buttons; volatile i32 lx, ly, rx, ry; } WebInput;
+static WebInput g_wi;
+#include <emscripten.h>
+EMSCRIPTEN_KEEPALIVE void* swr_web_input(void){ return (void*)&g_wi; }
+void video_poll(void){
+  u64 b=g_wi.buttons; i32 lx=g_wi.lx, ly=g_wi.ly, rx=g_wi.rx, ry=g_wi.ry;
+  /* stick-as-button bits 16..23, like the desktop backends */
+  if(lx<-16000) b|=1ull<<16; if(ly>16000) b|=1ull<<17; if(lx>16000) b|=1ull<<18; if(ly<-16000) b|=1ull<<19;
+  if(rx<-16000) b|=1ull<<20; if(ry>16000) b|=1ull<<21; if(rx>16000) b|=1ull<<22; if(ry<-16000) b|=1ull<<23;
+  g_pad.buttons=b; g_pad.lx=lx; g_pad.ly=ly; g_pad.rx=rx; g_pad.ry=ry; }
 void frontend_frame(void){
   u64 el=plat_ns()-g_start;
   if((g_maxframes>=0 && g_frames>=g_maxframes) || (g_seconds && el>=(u64)g_seconds*1000000000ull)){

@@ -4,7 +4,12 @@ set -e
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; RT="$HERE/runtime"
 OUT="${OUT:-$HERE/build/web-rt}"; mkdir -p "$OUT"
 source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1
-FLAGS=(-std=gnu17 -O2 -w -fno-strict-aliasing -sMEMORY64=1 -pthread -I "$RT" -I "$HERE/web/include" -DSWR_NO_H264 -DSWR_NO_OPUS $WEB_CFLAGS)
+# libopus (hwopus audio): built for wasm64 by web/build-deps.sh; without it the runtime builds with SWR_NO_OPUS (mute games)
+DEPS="${WEB_DEPS:-/mnt/jogos/switch-web/deps}"
+if [ -f "$DEPS/opus/build-wasm64/libopus.a" ]; then OPUSF=(-I "$DEPS/opus/include"); cp "$DEPS/opus/build-wasm64/libopus.a" "$OUT/libopus.a"; else OPUSF=(-DSWR_NO_OPUS); rm -f "$OUT/libopus.a"; fi
+# libvpx (VP9 movies through NVDEC), same rule
+if [ -f "$DEPS/libvpx/build-wasm64/libvpx.a" ]; then VPXF=(-DSWR_HAVE_VP9 -I "$RT/vp9/include"); cp "$DEPS/libvpx/build-wasm64/libvpx.a" "$OUT/libvpx.a"; else VPXF=(); rm -f "$OUT/libvpx.a"; fi
+FLAGS=(-std=gnu17 -O2 -w -fno-strict-aliasing -sMEMORY64=1 -pthread -I "$RT" -I "$HERE/web/include" -DSWR_NO_H264 "${OPUSF[@]}" "${VPXF[@]}" $WEB_CFLAGS)
 GL="${WEB_GL:-1}"
 if [ "$GL" = 1 ]; then GSRC="gpu_gl gl_load shader shader_proc astc glq glq_gen lsfg_stub"; else GSRC="gpu_nogl shader_proc backend_headless"; fi
 SRCS="plat mem kernel ipc svc_core audio svc_hid svc_fs svc_vi nvdrv svc_ns2 sm86 gpu gpu_engines gpu_3d loader main nvn_hook nvn_glue host1x edenvk_stub $GSRC"

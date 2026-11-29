@@ -401,7 +401,9 @@ def copy_data(mods, npdm, romfs, entry, datadir, say):
         for name in ('control.nacp', 'icon_AmericanEnglish.dat', 'icon.jpg', 'icon.png'):
             s = os.path.join(d, name)
             if os.path.isfile(s): shutil.copyfile(s, os.path.join(datadir, name))
-    if isinstance(romfs, str):
+    if isinstance(romfs, str) and os.environ.get('SWR_NO_ROMFS_COPY'):
+        say('romfs: left in place (SWR_NO_ROMFS_COPY)')
+    elif isinstance(romfs, str):
         dst = os.path.join(datadir, 'romfs')
         if os.path.abspath(romfs) != os.path.abspath(dst):
             first = not os.path.exists(dst)

@@ -20,7 +20,7 @@ addToLibrary({
       try {
         WGL.g2w = await WGL.loadG2W();
         var ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-        var feats = ['texture-compression-bc', 'depth32float-stencil8', 'float32-filterable', 'rg11b10ufloat-renderable', 'unorm16-texture-formats', 'snorm16-texture-formats', 'clip-distances', 'dual-source-blending', 'texture-component-swizzle', 'float32-blendable']
+        var feats = ['texture-compression-bc', 'depth32float-stencil8', 'float32-filterable', 'rg11b10ufloat-renderable', 'unorm16-texture-formats', 'snorm16-texture-formats', 'clip-distances', 'dual-source-blending', 'texture-component-swizzle', 'float32-blendable', 'texture-formats-tier1', 'texture-formats-tier2']
           .filter(f => ad.features.has(f));
         var lim = {}; for (var k of ['maxUniformBuffersPerShaderStage', 'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage',
           'maxStorageTexturesPerShaderStage', 'maxBindingsPerBindGroup', 'maxTextureDimension2D', 'maxTextureArrayLayers', 'maxBufferSize', 'maxStorageBufferBindingSize',
