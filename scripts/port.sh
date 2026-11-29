@@ -39,7 +39,10 @@ elif [ ! -f "$WORK/extracted.stamp" ] || [ "$(cat "$WORK/extracted.stamp")" != "
     if "$HT" -k "$K" $TK -i "$n" 2>/dev/null | grep -q "Content Type: *Program"; then PROG="$n"; break; fi
   done
   [ -n "$PROG" ] || { echo "NCA de programa não encontrado (chaves certas? jogo base, não update?)"; exit 4; }
-  "$HT" -k "$K" $TK --exefsdir="$WORK/game/exefs" --romfsdir="$WORK/game/romfs" "$PROG" >/dev/null 2>&1
+  # exefs and romfs separately: an update's romfs is a patch (needs the base game) and would take the exefs down with it
+  "$HT" -k "$K" $TK --exefsdir="$WORK/game/exefs" "$PROG" >/dev/null 2>&1
+  "$HT" -k "$K" $TK --romfsdir="$WORK/game/romfs" "$PROG" >/dev/null 2>&1 || true
+  [ -d "$WORK/game/romfs" ] || { echo "sem RomFS (update? use o jogo base)"; exit 4; }
   [ -f "$WORK/game/exefs/main" ] || { echo "extração falhou (sem exefs/main)"; exit 4; }
   rm -rf "$WORK/pfs"; echo "$SRC" > "$WORK/extracted.stamp"
 fi
