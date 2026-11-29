@@ -85,7 +85,22 @@ static void q_wait(int (*ready)(void*), void* a){
 
 typedef struct { void (*ex)(void*); void* arg; volatile int done; } QSync;
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+/* web: a call that reads back from the GPU returns before the data is there (WebGPU maps buffers with a promise);
+   the caller is released when glq_web_unpark runs, after the data was copied */
+extern int wglj_parked(void);
+static QSync* g_web_def[64]; static int g_web_ndef;
+static void q_sync_ex(void* p){ QSync* s=*(QSync**)p; s->ex(s->arg);
+  if(wglj_parked() && g_web_ndef<64){ g_web_def[g_web_ndef++]=s; return; }
+  __atomic_store_n(&s->done,1,__ATOMIC_SEQ_CST); q_done_signal(); }
+EMSCRIPTEN_KEEPALIVE void glq_web_unpark(void){
+  if(wglj_parked()) return;
+  for(int i=0;i<g_web_ndef;i++) __atomic_store_n(&g_web_def[i]->done,1,__ATOMIC_SEQ_CST);
+  g_web_ndef=0; q_done_signal(); }
+#else
 static void q_sync_ex(void* p){ QSync* s=*(QSync**)p; s->ex(s->arg); __atomic_store_n(&s->done,1,__ATOMIC_SEQ_CST); q_done_signal(); }
+#endif
 
 static int q_sync_ready(void* p){ return __atomic_load_n(&((QSync*)p)->done,__ATOMIC_SEQ_CST); }
 
@@ -394,6 +409,34 @@ void glq_drv_unlock(void){ pm_unlock(&g_drv); }
 /* ---------- GL thread */
 static int g_start_ok;
 
+#if defined(__EMSCRIPTEN__)
+/* web: WebGPU only gives its device through promises, so this thread can't block. it hands control to the
+   browser and runs the queue from JS callbacks (web/wgl_lib.js): glq_web_ready once the device is there, then
+   glq_web_pump whenever there's work. a GL call that has to wait for the GPU (a readback) parks the pump until
+   its promise is done */
+#include <emscripten.h>
+extern void wglj_start(void); extern int wglj_parked(void);
+static void q_poll_fences(void);
+EMSCRIPTEN_KEEPALIVE void glq_web_ready(int ok){
+  t_glq_direct=1;
+  ok= ok && backend_gl_create() && swr_gl_load(backend_gl_proc);
+  if(ok){ for(const GlqEnt* e=g_glq_tab;e->name;e++){ void* r= e->pvar? *e->pvar : NULL; if(!r) r=backend_gl_proc(e->name); *e->real=r; }
+    for(const GlqEnt* e=g_glq_tab;e->name;e++) if(e->pvar && *e->real) *e->pvar=e->q; }
+  g_start_ok=ok; __atomic_store_n(&g_ready,1,__ATOMIC_RELEASE); }
+/* runs queued calls for up to ~8 ms. 1 = more is queued, 0 = idle */
+EMSCRIPTEN_KEEPALIVE int glq_web_pump(void){
+  u64 t0=plat_ns(); u64 t=g_qt;
+  for(;;){
+    u64 h=__atomic_load_n(&g_qh,__ATOMIC_ACQUIRE);
+    if(t==h){ if(g_vf_list) q_poll_fences(); return 0; }
+    while(t!=h){
+      QHdr* hd=(QHdr*)(g_q+t%Q_CAP); u32 sz=hd->size;
+      g_cur_ex=hd->ex; hd->ex(hd->data); if(hd->big) free(hd->data);
+      t+=sz; __atomic_store_n(&g_qt,t,__ATOMIC_RELEASE);
+      if(wglj_parked() || plat_ns()-t0>8000000ull) return 1; } } }
+EMSCRIPTEN_KEEPALIVE u64 glq_web_head_addr(void){ return (u64)(uintptr_t)&g_qh; }
+static void gl_thread(void* arg){ (void)arg; t_glq_direct=1; wglj_start(); emscripten_exit_with_live_runtime(); }
+#else
 static void gl_thread(void* arg){ (void)arg;
   { extern void plat_thread_high_priority(void); plat_thread_high_priority(); }
   t_glq_direct=1;
@@ -424,6 +467,7 @@ static void gl_thread(void* arg){ (void)arg;
       if(((++n)&255)==0){ if(g_vf_list) q_poll_fences(); if(g_wd_probe) q_wd_poll(); } }
     g_batch_t0=0; g_drv_who=0; if(lk) glq_drv_unlock();
   } }
+#endif
 
 /* one line for the stall dump: is the GL thread stuck inside the driver, idle, or waiting for the driver lock */
 void glq_stall_report(char* out, size_t cap){

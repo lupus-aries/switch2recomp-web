@@ -66,8 +66,43 @@ static u32 hcount(u32 n){ if(n<3) return 3; if(n<19) return n|1; u32 c=n; while(
 
 static int rf_cmp(const void* a, const void* b){ const RFile* x=a,*y=b; return x->off<y->off? -1 : x->off>y->off; }
 
+#if defined(__EMSCRIPTEN__)
+/* web: the romfs folder stays on the server. <dir>.list (written by web/romfs_list.py in the same order scan()
+   walks the folder) gives the tree, file data comes with HTTP range requests (web_romfs_read) */
+#include <emscripten.h>
+EM_JS(int, web_xhr_range, (double rel, double off, double dst, double n), {
+  var path = UTF8ToString(rel); var url = (Module.swrRomfsUrl || 'romfs/') + path.split('/').map(encodeURIComponent).join('/');
+  for (var tries = 0; tries < 4; tries++) {
+    try {
+      var x = new XMLHttpRequest(); x.open('GET', url, false); x.responseType = 'arraybuffer';
+      x.setRequestHeader('Range', 'bytes=' + off + '-' + (off + n - 1)); x.send(null);
+      if (x.status != 206 && x.status != 200) continue;
+      var b = new Uint8Array(x.response); if (x.status == 200) b = b.subarray(off, off + n);
+      HEAPU8.set(b.subarray(0, Math.min(b.length, n)), dst); return b.length;
+    } catch (e) {}
+  }
+  return -1; });
+static int scan_manifest(const char* dir){
+  char p[1200]; snprintf(p,sizeof p,"%s.list",dir); FILE* f=fopen(p,"rb"); if(!f) return 0;
+  int stk_d[64], stk_ld[64], stk_lf[64]; char* stk_path[64]; stk_d[0]=0; stk_ld[0]=-1; stk_lf[0]=-1; stk_path[0]=strdup(dir);
+  char line[2048];
+  while(fgets(line,sizeof line,f)){
+    size_t l=strlen(line); while(l && (line[l-1]=='\n'||line[l-1]=='\r')) line[--l]=0;
+    char kind=line[0]; char* q=line+2; int depth=(int)strtol(q,&q,10); if(*q==' ') q++;
+    if(depth<1 || depth>63) continue;
+    int par=stk_d[depth-1];
+    if(kind=='D'){ char hp[2048]; snprintf(hp,sizeof hp,"%s/%s",stk_path[depth-1],q);
+      int c=add_dir(q,par); if(stk_ld[depth-1]<0) dn[par].first_child=c; else dn[stk_ld[depth-1]].next_sib=c; stk_ld[depth-1]=c;
+      stk_d[depth]=c; stk_ld[depth]=-1; stk_lf[depth]=-1; stk_path[depth]=strdup(hp); }
+    else if(kind=='F'){ u64 sz=strtoull(q,&q,10); if(*q==' ') q++; char hp[2048]; snprintf(hp,sizeof hp,"%s/%s",stk_path[depth-1],q);
+      int fi=add_file(q,par,sz,hp); if(stk_lf[depth-1]<0) dn[par].first_file=fi; else fn[stk_lf[depth-1]].next_sib=fi; stk_lf[depth-1]=fi; } }
+  fclose(f); return 1; }
+#endif
 static void romfs_build(const char* dir){
   add_dir("",0); dn[0].parent=0; g_romdir_len=strlen(dir);
+#if defined(__EMSCRIPTEN__)
+  if(!scan_manifest(dir))
+#endif
   scan(dir,0);
   /* table offsets */
   u32 doff=0; for(int i=0;i<ndn;i++){ dn[i].off=doff; doff+=0x18+((strlen(dn[i].name)+3)&~3u); }
@@ -133,6 +168,23 @@ static FILE* rf_open(const char* path){
   if(openf[lru].f) fclose(openf[lru].f);
   openf[lru].f=fopen(path,"rb"); openf[lru].path=path; openf[lru].last=++openclk; return openf[lru].f; }
 
+#if defined(__EMSCRIPTEN__)
+/* 1 MB blocks of romfs files, cached (LRU, 256 MB) so small reads don't each cost a request */
+#define WB_SZ (1u<<20)
+#define WB_N 256
+static struct { int file; u64 blk; u64 last; u32 len; u8* data; } wb[WB_N]; static u64 wb_clk;
+static int web_romfs_read(int file, const char* rel, u64 off, u8* d, u64 n){
+  while(n){
+    u64 blk=off/WB_SZ, bo=off%WB_SZ; int hit=-1, lru=0;
+    for(int i=0;i<WB_N;i++){ if(wb[i].data && wb[i].file==file && wb[i].blk==blk){ hit=i; break; } if(wb[i].last<wb[lru].last) lru=i; }
+    if(hit<0){ hit=lru; if(!wb[hit].data) wb[hit].data=malloc(WB_SZ);
+      int got=web_xhr_range((double)(uintptr_t)rel,(double)(blk*WB_SZ),(double)(uintptr_t)wb[hit].data,(double)WB_SZ);
+      if(got<0){ wb[hit].file=-1; return -1; } wb[hit].file=file; wb[hit].blk=blk; wb[hit].len=(u32)got; }
+    wb[hit].last=++wb_clk;
+    u64 m=WB_SZ-bo; if(m>n) m=n; if(bo>=wb[hit].len) return -1; if(m>wb[hit].len-bo) m=wb[hit].len-bo;
+    memcpy(d,wb[hit].data+bo,m); d+=m; off+=m; n-=m; }
+  return 0; }
+#endif
 int romfs_read(u64 off, void* dst, u64 size){
   u8* d=dst;
   if(rraw){ pm_lock(&g_romlock); int r=plat_pread(rraw,d,size,off); pm_unlock(&g_romlock); return r<0? -1 : 0; }
@@ -150,8 +202,12 @@ int romfs_read(u64 off, void* dst, u64 size){
     { extern void vp9_note_file(const char* path); vp9_note_file(f->path); }
 #endif
     if(!f->logged){ f->logged=1; LOG("romfs: %s (%.1f KB)\n",f->path+g_romdir_len,(double)f->size/1024.0); }
+#if defined(__EMSCRIPTEN__)
+    if(web_romfs_read(k,f->path+g_romdir_len+1,off-f->off,d,n)<0) memset(d,0,n);
+#else
     FILE* fp=rf_open(f->path);
     if(!fp || plat_pread(fp,d,n,off-f->off)<(int)n){ memset(d,0,n); }
+#endif
     d+=n; off+=n; size-=n;
   }
   pm_unlock(&g_romlock);

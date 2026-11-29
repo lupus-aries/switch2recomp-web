@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwitchRecomp web</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#ccc;font:12px monospace}
+  #screen{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+  #log{position:fixed;left:0;bottom:0;max-height:30%;overflow:auto;white-space:pre-wrap;background:rgba(0,0,0,.6);padding:4px;display:none}
+  body.debug #log{display:block}
+</style></head>
+<body>
+<canvas id="screen" width="1280" height="720"></canvas>
+<div id="log"></div>
+<script>
+// SwitchRecomp by MZ Labs, web build. Files next to this page: game.js/.wasm, glsl2wgsl.wasm, game.ini,
+// exefs/ (files listed in exefs.txt), romfs/ + romfs.list. ?debug shows the log
+(function () {
+  var qs = new URLSearchParams(location.search); if (qs.has('debug')) document.body.classList.add('debug');
+  var logEl = document.getElementById('log'), lines = [];
+  function log(s) { console.log(s); if (!qs.has('debug')) return; lines.push(s); if (lines.length > 300) lines.shift(); logEl.textContent = lines.join('\n'); logEl.scrollTop = 1e9; }
+  var cv = document.getElementById('screen'), ctx = cv.getContext('2d', { alpha: false });
+  var base = new URL('.', location.href).href;
+  async function getText(u) { var r = await fetch(u); if (!r.ok) throw new Error(u + ': ' + r.status); return r.text(); }
+  async function getBin(u) { var r = await fetch(u); if (!r.ok) throw new Error(u + ': ' + r.status); return new Uint8Array(await r.arrayBuffer()); }
+  window.Module = {
+    arguments: ['/game/game'],
+    swrDebugPresent: qs.has('dbgpresent'),
+    swrRomfsUrl: base + 'romfs/', swrG2W: base + 'glsl2wgsl.wasm',
+    print: log, printErr: log,
+    swrFrame: function (bmp) { if (cv.width != bmp.width || cv.height != bmp.height) { cv.width = bmp.width; cv.height = bmp.height; } ctx.drawImage(bmp, 0, 0); bmp.close(); Module.swrFrames = (Module.swrFrames || 0) + 1;
+      if (qs.has('debug') && Module.swrFrames % 300 == 1) { var d = ctx.getImageData(cv.width >> 1, cv.height >> 1, 1, 1).data; log('frame ' + Module.swrFrames + ' center ' + Array.from(d).join(',')); } },
+    // files are fetched before the runtime starts and written once WasmFS is up (it can't take writes earlier)
+    preRun: [function () {
+      Module.addRunDependency('swr-files');
+      (async function () {
+        var files = [['/game/game.ini', await getBin(base + 'game.ini')], ['/game/game_data/romfs.list', await getBin(base + 'romfs.list')]];
+        var ex = (await getText(base + 'exefs.txt')).split('\n').filter(Boolean);
+        for (var n of ex) files.push(['/game/game_data/exefs/' + n, await getBin(base + 'exefs/' + n)]);
+        // system font (nn::pl): the runtime's fallback path; a real Switch font in fonts/ next to the page wins
+        try { files.push(['/usr/share/fonts/TTF/DejaVuSans.ttf', await getBin(base + 'font.ttf')]); } catch (e) {}
+        Module.addOnPreMain(function () {
+          var FS = Module.FS;
+          for (var d of ['/game', '/game/game_data', '/game/game_data/exefs', '/game/game_data/romfs', '/game/game_data/save', '/usr', '/usr/share', '/usr/share/fonts', '/usr/share/fonts/TTF']) try { FS.mkdir(d); } catch (e) {}
+          for (var f of files) FS.writeFile(f[0], f[1]);
+        });
+        Module.removeRunDependency('swr-files');
+      })().catch(e => { log('load failed: ' + e); });
+    }],
+  };
+  window.__dumps = []; Module.swrDump = function (name, bmp) { var c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0); window.__dumps.push([name, c.toDataURL('image/png')]); };
+  var s = document.createElement('script'); s.src = 'game.js?' + ['wgldump', 'wgltex'].filter(k => qs.has(k)).map(k => k + '=' + (qs.get(k) || 1)).join('&'); document.body.appendChild(s);
+})();
+</script>
+</body></html>

@@ -13,7 +13,7 @@ for s in $SRCS; do
   emcc "${FLAGS[@]}" -c "$RT/$s.c" -o "$OUT/$s.o" 2> "$OUT/$s.err" && rm -f "$OUT/$s.err" &
   pids+=($!)
 done
-if [ "$GL" = 1 ]; then for w in backend_web wgl_stub; do emcc "${FLAGS[@]}" -c "$HERE/web/$w.c" -o "$OUT/$w.o" 2> "$OUT/$w.err" && rm -f "$OUT/$w.err" & pids+=($!); done; for c in bcn/bcn bcn/bcdec; do em++ -O2 -w -sMEMORY64=1 -pthread -I "$RT" -I "$RT/bcn" -c "$RT/$c.cpp" -o "$OUT/$(basename $c).o" & pids+=($!); done; fi
+if [ "$GL" = 1 ]; then WGL="${WEB_WGL:-wgl_web}"; for w in backend_web $WGL; do emcc "${FLAGS[@]}" -c "$HERE/web/$w.c" -o "$OUT/$w.o" 2> "$OUT/$w.err" && rm -f "$OUT/$w.err" & pids+=($!); done; for c in bcn/bcn bcn/bcdec; do em++ -O2 -w -sMEMORY64=1 -pthread -I "$RT" -I "$RT/bcn" -c "$RT/$c.cpp" -o "$OUT/$(basename $c).o" & pids+=($!); done; fi
 fail=0; for p in "${pids[@]}"; do wait $p || fail=1; done
 for e in "$OUT"/*.err; do [ -s "$e" ] && { echo "== $e"; head -20 "$e"; }; done 2>/dev/null
 exit $fail
