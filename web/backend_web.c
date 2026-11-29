@@ -36,7 +36,6 @@ void frontend_frame(void){
   u64 el=plat_ns()-g_start;
   if((g_maxframes>=0 && g_frames>=g_maxframes) || (g_seconds && el>=(u64)g_seconds*1000000000ull)){
     fprintf(stderr,"\nframes=%d swaps=%llu\n",g_frames,(unsigned long long)g_web_swaps);
-    { extern void wgl_dump_counts(FILE*); FILE* f=fopen(getenv("WGL_COUNTS")? getenv("WGL_COUNTS") : "/dev/null","w"); if(f){ wgl_dump_counts(f); fclose(f); } }
     extern void save_hints(void); save_hints(); fflush(NULL); _exit(0); }
 }
 int backend_glq_ok(void){ return 1; }

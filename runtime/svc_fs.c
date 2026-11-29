@@ -71,7 +71,7 @@ static int rf_cmp(const void* a, const void* b){ const RFile* x=a,*y=b; return x
    walks the folder) gives the tree, file data comes with HTTP range requests (web_romfs_read) */
 #include <emscripten.h>
 EM_JS(int, web_xhr_range, (double rel, double off, double dst, double n), {
-  var path = UTF8ToString(rel); var url = (Module.swrRomfsUrl || 'romfs/') + path.split('/').map(encodeURIComponent).join('/');
+  var path = UTF8ToString(rel); var url = (Module.swrRomfsUrl || 'disc/romfs/') + path.split('/').map(encodeURIComponent).join('/');
   for (var tries = 0; tries < 4; tries++) {
     try {
       var x = new XMLHttpRequest(); x.open('GET', url, false); x.responseType = 'arraybuffer';
