@@ -153,6 +153,11 @@ addToLibrary({
       if (WGL.cfg && WGL.cfg.get('wgltex')) console.log('wgl tex ' + id + ' target 0x' + target.toString(16) + ' ' + F.wf + ' ' + w + 'x' + h + 'x' + d + ' levels ' + levels + ' ifmt 0x' + ifmt.toString(16));
       t.target = target; t.F = F; t.ifmt = ifmt; t.w = w; t.h = h; t.layers = layers; t.levels = Math.max(1, levels); t.views = {}; t.cube = cube;
     },
+    viewFmt(t, layer, level, fmt) {
+      var key = 'f:' + fmt + ':' + layer + ':' + level, v = t.views[key];
+      if (!v) v = t.views[key] = t.gpu.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1, format: fmt });
+      return v;
+    },
     unitTex(target) { var u = WGL.st.units[WGL.st.unit]; return u ? (u[target] || 0) : 0; },
     view(t, dim, base, count, aspect, level, nlevels, swz) {
       if (swz && (swz == 'rgba' || !WGL.feats.has('texture-component-swizzle'))) swz = null;
@@ -246,7 +251,8 @@ addToLibrary({
       var att = (a) => {
         if (!a) return null; var t = WGL.tex[a.tex]; if (!t || !t.gpu) return null;
         var layer = a.layer >= 0 ? a.layer : 0;
-        return { att: { level: a.level, layer: layer }, view: WGL.view(t, '2d', layer, 1, 'all', a.level, 1), fmt: t.F.wf, w: Math.max(1, t.w >> a.level), h: Math.max(1, t.h >> a.level), key: a.tex + '/' + a.level + '/' + layer, tex: t, stencil: !!t.F.stencil };
+        var lin = !WGL.st.fbSrgb && t.F.wf.endsWith('-srgb') && t.F.srgbPair;
+        return { att: { level: a.level, layer: layer }, view: lin ? WGL.viewFmt(t, layer, a.level, t.F.srgbPair) : WGL.view(t, '2d', layer, 1, 'all', a.level, 1), fmt: lin ? t.F.srgbPair : t.F.wf, w: Math.max(1, t.w >> a.level), h: Math.max(1, t.h >> a.level), key: a.tex + '/' + a.level + '/' + layer + (lin ? 'L' : ''), tex: t, stencil: !!t.F.stencil };
       };
       for (var i = 0; i < 8; i++) {
         var b = f.bufs[i]; if (b === undefined) { cols.push(null); continue; }
@@ -331,7 +337,7 @@ addToLibrary({
     stat(k) { var S = WGL.stats || (WGL.stats = {}); S[k] = (S[k] || 0) + 1; },
     draw(mode, count, inst, first, baseVertex, baseInst, indexType, indexOff) {
       var st = WGL.st, S = WGL.progStages(); if (!S.v || !S.v.mod) { WGL.stat('draw:noprog'); return; }
-      if (count <= 0 || inst <= 0) return;
+      if (count <= 0 || inst <= 0) { WGL.stat('draw:empty'); return; }
       var topo = { 0: 'point-list', 1: 'line-list', 3: 'line-strip', 4: 'triangle-list', 5: 'triangle-strip' }[mode];
       if (!topo) { WGL.miss('draw mode ' + mode); return; }
       var T = WGL.fbTargets(st.drawFbo); if (!T.cols.length && !T.dep) { WGL.stat('draw:nofb'); return; }
@@ -380,7 +386,7 @@ addToLibrary({
       }
       // GL front face with the flipped y: CCW in GL is CW here
       var prim = { topology: topo, frontFace: st.front == 0x0901 ? 'cw' : 'ccw', cullMode: st.cull ? (st.cullFace == 0x0404 ? 'front' : st.cullFace == 0x0405 ? 'back' : 'none') : 'none' };
-      if (st.cull && st.cullFace == 0x0408) return;
+      if (st.cull && st.cullFace == 0x0408) { WGL.stat('draw:cullall'); return; }
       if ((topo == 'triangle-strip' || topo == 'line-strip') && indexType) prim.stripIndexFormat = indexType == 0x1403 ? 'uint16' : 'uint32';
       // resources -> bind groups (explicit layouts so depth textures can be read as float)
       var res = WGL.resources(S, T);
@@ -409,12 +415,12 @@ addToLibrary({
       var vx = Math.max(0, vp[0]), vy = Math.max(0, vp[1]), vw = Math.min(vp[2], W - vx), vh = Math.min(vp[3], H - vy);
       if (vw <= 0 || vh <= 0) { WGL.stat('draw:novp'); return; }
       pass.setViewport(vx, vy, vw, vh, Math.min(st.depthRange[0], st.depthRange[1]), Math.max(st.depthRange[0], st.depthRange[1]));
-      if (st.scissor) { var sx = Math.max(0, st.sc[0]), sy = Math.max(0, st.sc[1]), sw = Math.max(0, Math.min(st.sc[0] + st.sc[2], W) - sx), sh = Math.max(0, Math.min(st.sc[1] + st.sc[3], H) - sy); if (!sw || !sh) return; pass.setScissorRect(sx, sy, sw, sh); }
+      if (st.scissor) { var sx = Math.max(0, st.sc[0]), sy = Math.max(0, st.sc[1]), sw = Math.max(0, Math.min(st.sc[0] + st.sc[2], W) - sx), sh = Math.max(0, Math.min(st.sc[1] + st.sc[3], H) - sy); if (!sw || !sh) { WGL.stat('draw:noscissor'); return; } pass.setScissorRect(sx, sy, sw, sh); }
       else pass.setScissorRect(0, 0, W, H);
       pass.setBlendConstant(st.blendColor);
       if (ds && ds.stencilFront) pass.setStencilReference(st.stencil[0].ref & 0xFF);
       if (indexType) {
-        var eb = WGL.buf[vao.elem]; if (!eb || !eb.gpu) return;
+        var eb = WGL.buf[vao.elem]; if (!eb || !eb.gpu) { WGL.stat('draw:noindex'); return; }
         var isz = indexType == 0x1403 ? 2 : indexType == 0x1405 ? 4 : 1;
         if (isz == 1) { WGL.miss('8-bit indices'); return; }
         pass.setIndexBuffer(eb.gpu, isz == 2 ? 'uint16' : 'uint32', 0);
@@ -422,6 +428,7 @@ addToLibrary({
         pass.drawIndexed(count, inst, indexOff / isz, baseVertex, baseInst);
       } else pass.draw(count, inst, first, baseInst);
       WGL.stat(st.drawFbo ? 'draw:ok' : 'draw:ok:fb0');
+      if (WGL.dumpAt && WGL.frames + 1 == WGL.dumpAt && WGL.cfg.get('wglsrc') && !WGL['srcdone' + (S.f ? S.f.id : 0)]) { WGL['srcdone' + (S.f ? S.f.id : 0)] = 1; console.log('wgl src fs ' + (S.f ? S.f.id : 0) + ' inst ' + inst + ' base ' + baseInst + ':\n' + (S.f ? S.f.src : '') + '\n--- vs ' + S.v.id + ':\n' + S.v.src); }
       if (WGL.dumpAt && WGL.frames + 1 == WGL.dumpAt) console.log('wgl draw fb ' + st.drawFbo + ' vs ' + S.v.id + ' fs ' + (S.f ? S.f.id : 0) + ' count ' + count + ' tex ' + (res.texlog || []).join(' '));
     },
     vbytes(f) { var m = /(\d+)(?:x(\d))?$/.exec(f.replace('unorm10-10-10-2', '32')); return m ? (m[1] / 8) * (m[2] || 1) : 4; },
@@ -500,8 +507,10 @@ addToLibrary({
               if (e.dim == 'cube' && t.layers < 6) { t = null; why = 'cube layers'; }
             }
             if (!t) { var u = WGL.st.units[e.b] || {}; WGL.stat('tex:' + why + ':' + e.dim + ':unit' + e.b + ':' + JSON.stringify(u)); }
+            if (t && t.orig && t.gpu !== t.orig.gpu) { t.gpu = t.orig.gpu; t.views = {}; }
+            if (t && t.orig) base += t.minLayer || 0;
             if (t) {
-              var pr = t.params, lv0 = Math.min(pr.base || 0, t.levels - 1), nl = Math.max(1, Math.min(t.levels - lv0, (pr.max === undefined ? 1000 : pr.max) - lv0 + 1));
+              var pr = t.params, lv0 = Math.min(pr.base || 0, t.levels - 1) + (t.orig ? t.minLevel || 0 : 0), nl = Math.max(1, Math.min(t.levels - lv0, (pr.max === undefined ? 1000 : pr.max) - lv0 + 1));
               E.resource = WGL.view(t, e.dim, base, cnt, F.wf.includes('stencil') ? 'depth-only' : 'all', lv0, nl, pr.swz);
               t.usedE = WGL.epoch; t.lastBindUnit = e.b; if (WGL.dumpAt) { WGL.rtSeen.set(t.id, t); (texlog || (texlog = [])).push(e.b + '=' + t.id + ':' + t.F.wf + ':' + (pr.swz || '')); }
             } else { E.resource = WGL.dummyTex(e); if (e.depth) stype = 'depth'; }
@@ -568,6 +577,7 @@ addToLibrary({
         case 0x0BE2: if (i < 0) for (var b of st.blend) b.on = on; else if (st.blend[i]) st.blend[i].on = on; break;
         case 0x0B71: st.depthTest = on; break; case 0x0B90: st.stencilTest = on; break; case 0x0B44: st.cull = on; break;
         case 0x0C11: if (i <= 0) st.scissor = on; break; case 0x8F9D: case 0x8D69: st.primRestart = on; break; case 0x8037: st.polyOffset = on; break;
+        case 0x8DB9: if (st.fbSrgb != on && WGL.pass) WGL.endPass(); st.fbSrgb = on; break;
       }
     },
     texParam(P, p, v) {
@@ -704,6 +714,7 @@ addToLibrary({
       var list = Array.from(WGL.rtSeen.values()); list.push({ id: 'fb0', gpu: WGL.fb0Tex, F: { wf: 'rgba8unorm' }, w: WGL.win.w, h: WGL.win.h });
       for (var t of list) {
         console.log('wgl dump: tex ' + t.id + ' ' + t.F.wf + ' ' + t.w + 'x' + t.h + ' layers ' + t.layers + ' levels ' + t.levels + ' swz ' + (t.params && t.params.swz) + ' ifmt 0x' + (t.ifmt || 0).toString(16));
+        if ((t.F.wf == 'bc4-r-unorm' || t.F.wf == 'bc1-rgba-unorm' || t.F.wf == 'bc3-rgba-unorm') && t.gpu) { WGL.dumpBC4(t); continue; }
         var D = WGL.decoder(t.F.wf); if (!D || !t.gpu) continue;
         (function (t, D) {
           var w = t.w, h = t.h, row = (w * D.bpp + 255) & ~255, rb = WGL.dev.createBuffer({ size: row * h, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
@@ -717,6 +728,25 @@ addToLibrary({
         })(t, D);
       }
     },
+    dumpBC4(t) {
+      var bs = t.F.bpp, kind = t.F.wf.slice(0, 3);
+      var bw = Math.ceil(t.w / 4), bh = Math.ceil(t.h / 4), row = (bw * bs + 255) & ~255, rb = WGL.dev.createBuffer({ size: row * bh, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      var e = WGL.dev.createCommandEncoder(); e.copyTextureToBuffer({ texture: t.gpu }, { buffer: rb, bytesPerRow: row, rowsPerImage: bh }, [bw * 4, bh * 4, 1]); WGL.q.submit([e.finish()]);
+      var a4 = (b, o) => { var r0 = b[o], r1 = b[o + 1], pal = [r0, r1]; if (r0 > r1) for (var i = 1; i < 7; i++) pal.push(((7 - i) * r0 + i * r1) / 7); else { for (var i = 1; i < 5; i++) pal.push(((5 - i) * r0 + i * r1) / 5); pal.push(0, 255); }
+        var bits = 0n; for (var i = 0; i < 6; i++) bits |= BigInt(b[o + 2 + i]) << BigInt(8 * i); var out = []; for (var k = 0; k < 16; k++) out.push(pal[Number((bits >> BigInt(3 * k)) & 7n)]); return out; };
+      var c1 = (b, o) => { var c0 = b[o] | (b[o + 1] << 8), c1v = b[o + 2] | (b[o + 3] << 8), u = (c) => [((c >> 11) & 31) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31];
+        var p0 = u(c0), p1 = u(c1v), pal = [p0, p1, p0.map((x, i) => (2 * x + p1[i]) / 3), p0.map((x, i) => (x + 2 * p1[i]) / 3)]; if (c0 <= c1v && kind == 'bc1') { pal[2] = p0.map((x, i) => (x + p1[i]) / 2); pal[3] = [0, 0, 0]; }
+        var out = [], idx = b[o + 4] | (b[o + 5] << 8) | (b[o + 6] << 16) | (b[o + 7] << 24); for (var k = 0; k < 16; k++) out.push(pal[(idx >>> (2 * k)) & 3]); return out; };
+      rb.mapAsync(GPUMapMode.READ).then(async () => {
+        var b = new Uint8Array(rb.getMappedRange()), w = bw * 4, h = bh * 4, img = new ImageData(w, h);
+        for (var by = 0; by < bh; by++) for (var bx = 0; bx < bw; bx++) {
+          var o = by * row + bx * bs, cols = kind == 'bc4' ? a4(b, o).map(v => [v, v, v]) : kind == 'bc3' ? c1(b, o + 8) : c1(b, o);
+          for (var k = 0; k < 16; k++) { var x = bx * 4 + (k & 3), y = by * 4 + (k >> 2), q = ((h - 1 - y) * w + x) * 4; img.data[q] = cols[k][0]; img.data[q + 1] = cols[k][1]; img.data[q + 2] = cols[k][2]; img.data[q + 3] = 255; }
+        }
+        rb.unmap(); var bmp = await createImageBitmap(img);
+        postMessage({ cmd: 9, handler: 'swrDump', args: ['f' + WGL.dumpAt + '_tex' + t.id + '_' + kind + '_' + t.w + 'x' + t.h + '_' + (t.params.swz || ''), bmp] }, [bmp]);
+      });
+    },
     FMT: null,
   },
 
@@ -724,7 +754,7 @@ addToLibrary({
   wglj_start: () => {
     var F = WGL.FMT = {};
     var add = (gl, wf, bpp, o) => { F[gl] = Object.assign({ wf: wf, bpp: bpp, rt: true }, o || {}); };
-    add(0x8058, 'rgba8unorm', 4, { srgbPair: 'rgba8unorm-srgb' }); add(0x8C43, 'rgba8unorm-srgb', 4); add(0x8F97, 'rgba8snorm', 4, { rt: false });
+    add(0x8058, 'rgba8unorm', 4, { srgbPair: 'rgba8unorm-srgb' }); add(0x8C43, 'rgba8unorm-srgb', 4, { srgbPair: 'rgba8unorm' }); add(0x8F97, 'rgba8snorm', 4, { rt: false });
     add(0x8D7C, 'rgba8uint', 4, { int: true, filter: false }); add(0x8D8E, 'rgba8sint', 4, { int: true, filter: false });
     add(0x8051, 'rgba8unorm', 4); add(0x881A, 'rgba16float', 8); add(0x8814, 'rgba32float', 16, { filter: false }); add(0x8C3A, 'rg11b10ufloat', 4); add(0x8059, 'rgb10a2unorm', 4);
     add(0x906F, 'rgb10a2uint', 4, { int: true, filter: false });
@@ -767,11 +797,15 @@ addToLibrary({
       0x90DD: 32, 0x8A2F: 84, 0x821B: 4, 0x821C: 6, 0x821D: 0, 0x8A2B: L.maxUniformBuffersPerShaderStage || 12, 0x8A2D: L.maxUniformBuffersPerShaderStage || 12,
       0x8A2E: 72, 0x8A34: 256, 0x90DF: 256, 0x8D57: 0, 0x88FF: L.maxTextureArrayLayers || 256, 0x8824: 8, 0x8CDF: 8, 0x0D3A: 16384,
       0x0BA2: WGL.st ? WGL.st.vp : [0, 0, 1280, 720],
+      0x0C23: WGL.st ? [0, 1, 2, 3].map(i => (WGL.st.cmask[0] >> i) & 1) : [1, 1, 1, 1],
     }[p];
     if (v === undefined) v = 0;
     if (Array.isArray(v)) for (var i = 0; i < v.length; i++) WGL.setI32(d + 4 * i, v[i]); else WGL.setI32(d, v);
   },
-  wglj_glIsEnabled: (c) => 0,
+  wglj_glIsEnabled: (c) => {
+    var st = WGL.st; switch (c) { case 0x0BE2: return st.blend[0].on ? 1 : 0; case 0x0B71: return st.depthTest ? 1 : 0; case 0x0B90: return st.stencilTest ? 1 : 0; case 0x0B44: return st.cull ? 1 : 0;
+      case 0x0C11: return st.scissor ? 1 : 0; case 0x8DB9: return st.fbSrgb ? 1 : 0; case 0x8037: return st.polyOffset ? 1 : 0; case 0x8F9D: case 0x8D69: return st.primRestart ? 1 : 0; } return 0;
+  },
   wglj_glFinish: () => { WGL.submit(); },
   wglj_glFlush: () => { WGL.submit(); },
 
@@ -847,7 +881,12 @@ addToLibrary({
 
   // ---------- textures and samplers
   wglj_glGenTextures: (n, p) => WGL.gen(n, p, id => WGL.texObj(id)),
-  wglj_glDeleteTextures: (n, p) => { for (var i = 0; i < n; i++) { var id = WGL.u32(p + 4 * i), t = WGL.tex[id]; if (t) { if (t.gpu) { if (t.usedE == WGL.epoch && WGL.enc) WGL.submit(); t.gpu.destroy(); } delete WGL.tex[id]; } } },
+  wglj_glDeleteTextures: (n, p) => { for (var i = 0; i < n; i++) { var id = WGL.u32(p + 4 * i), t = WGL.tex[id]; if (t) { if (t.gpu && !t.orig) { if (t.usedE == WGL.epoch && WGL.enc) WGL.submit(); t.gpu.destroy(); } delete WGL.tex[id]; } } },
+  // a texture that shares another's storage (2D seen as an array, cube as an array...)
+  wglj_glTextureView: (v, target, orig, ifmt, minLevel, nLevels, minLayer, nLayers) => {
+    var o = WGL.tex[orig]; if (!o || !o.gpu) return; var t = WGL.texObj(v);
+    Object.assign(t, { orig: o, gpu: o.gpu, F: o.F, ifmt: o.ifmt, w: o.w, h: o.h, target: target, levels: nLevels, layers: nLayers, minLevel: minLevel, minLayer: minLayer, views: {}, cube: target == 0x8513 || target == 0x9009 });
+  },
   wglj_glActiveTexture: (u) => { WGL.st.unit = u - 0x84C0; },
   wglj_glBindTexture: (t, id) => { var st = WGL.st; (st.units[st.unit] || (st.units[st.unit] = {}))[t] = id; if (id) { var o = WGL.texObj(id); if (!o.target) o.target = t; } },
   wglj_glBindTextures: (first, n, p) => { var st = WGL.st; for (var i = 0; i < n; i++) { var id = p ? WGL.u32(p + 4 * i) : 0, u = st.units[first + i] || (st.units[first + i] = {}); var t = id && WGL.tex[id]; for (var k in u) u[k] = 0; if (t) u[t.target || 0x0DE1] = id; } },
@@ -871,7 +910,7 @@ addToLibrary({
   },
   wglj_glGenerateMipmap: (t) => {},
   wglj_glGetTexLevelParameteriv: (t, l, p, out) => { var tt = WGL.tex[WGL.unitTex(t)]; var v = 0; if (tt && tt.gpu) v = p == 0x1000 ? Math.max(1, tt.w >> l) : p == 0x1001 ? Math.max(1, tt.h >> l) : p == 0x1003 ? tt.ifmt : 1; WGL.setI32(out, v); },
-  wglj_glGetTexParameteriv: (t, p, out) => { WGL.setI32(out, 0); },
+  wglj_glGetTexParameteriv: (t, p, out) => { var tt = WGL.tex[WGL.unitTex(t)], P = tt ? tt.params : {}; WGL.setI32(out, p == 0x813D ? (P.max === undefined ? 1000 : P.max) : p == 0x813C ? (P.base || 0) : p == 0x2801 ? P.minf : p == 0x2800 ? P.magf : 0); },
   wglj_glGenSamplers: (n, p) => WGL.gen(n, p, id => { WGL.smp[id] = { p: { minf: 0x2702, magf: 0x2601, ws: 0x2901, wt: 0x2901, wr: 0x2901, cmp: 0, cmpf: 0x0203 } }; }),
   wglj_glBindSampler: (u, id) => { WGL.st.samplers[u] = id; },
   wglj_glBindSamplers: (first, n, p) => { for (var i = 0; i < n; i++) WGL.st.samplers[first + i] = p ? WGL.u32(p + 4 * i) : 0; },
