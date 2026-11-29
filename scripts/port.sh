@@ -40,6 +40,7 @@ elif [ ! -f "$WORK/extracted.stamp" ] || [ "$(cat "$WORK/extracted.stamp")" != "
   done
   [ -n "$PROG" ] || { echo "NCA de programa não encontrado (chaves certas? jogo base, não update?)"; exit 4; }
   # exefs and romfs separately: an update's romfs is a patch (needs the base game) and would take the exefs down with it
+  mkdir -p "$WORK/game"   # hactool only makes the last folder of the path
   "$HT" -k "$K" $TK --exefsdir="$WORK/game/exefs" "$PROG" >/dev/null 2>&1
   "$HT" -k "$K" $TK --romfsdir="$WORK/game/romfs" "$PROG" >/dev/null 2>&1 || true
   [ -d "$WORK/game/romfs" ] || { echo "sem RomFS (update? use o jogo base)"; exit 4; }
