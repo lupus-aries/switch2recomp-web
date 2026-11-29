@@ -3,7 +3,7 @@
 set -e
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; RT="$HERE/runtime"
 OUT="${OUT:-$HERE/build/web-rt}"; mkdir -p "$OUT"
-source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1
+command -v emcc >/dev/null || source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1 || true
 # libopus (hwopus audio): built for wasm64 by web/build-deps.sh; without it the runtime builds with SWR_NO_OPUS (mute games)
 DEPS="${WEB_DEPS:-/mnt/jogos/switch-web/deps}"
 if [ -f "$DEPS/opus/build-wasm64/libopus.a" ]; then OPUSF=(-I "$DEPS/opus/include"); cp "$DEPS/opus/build-wasm64/libopus.a" "$OUT/libopus.a"; else OPUSF=(-DSWR_NO_OPUS); rm -f "$OUT/libopus.a"; fi

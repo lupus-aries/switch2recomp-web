@@ -1,7 +1,7 @@
 #!/bin/bash
 # third-party libraries for the web build, compiled for wasm64 + pthreads into $WEB_DEPS (default /mnt/jogos/switch-web/deps)
 set -e
-D="${WEB_DEPS:-/mnt/jogos/switch-web/deps}"; mkdir -p "$D"; source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1
+D="${WEB_DEPS:-/mnt/jogos/switch-web/deps}"; mkdir -p "$D"; command -v emcc >/dev/null || source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1 || true
 if [ ! -f "$D/opus/build-wasm64/libopus.a" ]; then
 [ -d "$D/opus" ] || git clone -q --depth 1 --branch v1.5.2 https://github.com/xiph/opus.git "$D/opus"
 mkdir -p "$D/opus/build-wasm64" && cd "$D/opus/build-wasm64"

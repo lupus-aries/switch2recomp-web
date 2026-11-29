@@ -3,7 +3,7 @@
 set -e
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; RTO="${RTO:-$HERE/build/web-rt}"
 OBJ="$1"; OUT="$2"; ENV="${3:-web}"
-source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1
+command -v emcc >/dev/null || source "${EMSDK_ENV:-/mnt/jogos/emsdk/emsdk_env.sh}" >/dev/null 2>&1 || true
 emcc -O2 -sMEMORY64=1 -pthread -w -I "$HERE/runtime" -c "$HERE/web/web_glue.c" -o "$RTO/web_glue.o"
 ls "$OBJ"/*.o > "$OBJ/objects.rsp"
 L=(-O2 -sMEMORY64=1 -pthread -sPROXY_TO_PTHREAD -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB
