@@ -638,6 +638,10 @@ void* plat_thread_self(void){ HostThread* h=malloc(sizeof *h); if(h) h->t=pthrea
 void plat_thread_forget(void* h){ free(h); }
 
 int plat_thread_pc(void* hv, u64* pc){ HostThread* h=hv; if(!h) return 0;
+#if defined(__EMSCRIPTEN__)
+  /* web: no signals into other threads (the stall report's sampling crashed the page with "null function") */
+  (void)pc; return 0;
+#endif
   pthread_mutex_lock(&g_samp_lk);
   if(!g_samp_init){ sem_init(&g_samp_sem,0,0); struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_sigaction=samp_handler; sa.sa_flags=SA_SIGINFO|SA_RESTART; sigaction(SIGPROF,&sa,NULL); g_samp_init=1; }
   g_samp_pc=0; int ok=0;
@@ -645,10 +649,18 @@ int plat_thread_pc(void* hv, u64* pc){ HostThread* h=hv; if(!h) return 0;
     if(!sem_timedwait(&g_samp_sem,&ts)){ *pc=g_samp_pc; ok= g_samp_pc!=0; } }
   pthread_mutex_unlock(&g_samp_lk); return ok; }
 
-int plat_addr_module(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
+int plat_addr_module(u64 a, char* name, int n, u64* off){ Dl_info di;
+#if defined(__EMSCRIPTEN__)
+  (void)a; (void)name; (void)n; (void)off; (void)di; return 0;
+#endif
+  if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
   const char* b=strrchr(di.dli_fname,'/'); snprintf(name,n,"%s%s%s",b? b+1 : di.dli_fname,di.dli_sname? ":" : "",di.dli_sname? di.dli_sname : "");
   *off= di.dli_saddr? a-(u64)(uintptr_t)di.dli_saddr : a-(u64)(uintptr_t)di.dli_fbase; return 1; }
-int plat_addr_base(u64 a, char* name, int n, u64* off){ Dl_info di; if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
+int plat_addr_base(u64 a, char* name, int n, u64* off){ Dl_info di;
+#if defined(__EMSCRIPTEN__)
+  (void)a; (void)name; (void)n; (void)off; (void)di; return 0;
+#endif
+  if(!dladdr((void*)(uintptr_t)a,&di) || !di.dli_fname) return 0;
   const char* b=strrchr(di.dli_fname,'/'); snprintf(name,n,"%s",b? b+1 : di.dli_fname); *off=a-(u64)(uintptr_t)di.dli_fbase; return 1; }
 /* no text box on linux: ask with kdialog (zenity if there is none). the answer is UTF-8, converted to UTF-16 (BMP only).
    cancel or empty = -1, the game keeps the default text */

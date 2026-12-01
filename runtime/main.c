@@ -491,7 +491,11 @@ int swr_main(int argc, char** argv){
 #if !defined(_WIN32)
 #include <dlfcn.h>
 
-int dladdr_name(void* pc, char* out, int n){ Dl_info i; if(dladdr(pc,&i) && i.dli_sname){ snprintf(out,n,"%s+%lx",i.dli_sname,(unsigned long)((u8*)pc-(u8*)i.dli_saddr)); return 1; } return 0; }
+int dladdr_name(void* pc, char* out, int n){ Dl_info i;
+#if defined(__EMSCRIPTEN__)
+  (void)pc; (void)out; (void)n; (void)i; return 0;
+#endif
+  if(dladdr(pc,&i) && i.dli_sname){ snprintf(out,n,"%s+%lx",i.dli_sname,(unsigned long)((u8*)pc-(u8*)i.dli_saddr)); return 1; } return 0; }
 #endif
 
 /* ============================================================ audio */
