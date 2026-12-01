@@ -230,7 +230,7 @@ class Program:
 # ======================================================================= emit
 def fix_undef(code, pc, w):
     if 'UNDEF()' not in code: return code
-    return code.replace('UNDEF()', 'c->rt->undef(c,%s,%s)' % (lit(pc), lit(w)))
+    return code.replace('UNDEF()', 'SWR_RTCALL(undef)(c,%s,%s)' % (lit(pc), lit(w)))
 
 
 def emit_function(prog, f, funcs):
@@ -258,7 +258,7 @@ def emit_function(prog, f, funcs):
         w, r = prog.decode(x)
         nxt = x + 4
         if w is None or r is None:
-            out.append(' c->pc=%s; c->rt->undef(c,%s,%s); return;' % (lit(x), lit(x), lit(w or 0)))
+            out.append(' c->pc=%s; SWR_RTCALL(undef)(c,%s,%s); return;' % (lit(x), lit(x), lit(w or 0)))
             continue
         if isinstance(r, str):
             if r: out.append(' ' + fix_undef(r, x, w))
@@ -285,9 +285,9 @@ def emit_function(prog, f, funcs):
             elif k == 'ret':
                 out.append(' c->pc=%s; return;' % r[1]); continue
             elif k == 'svc':
-                out.append(' c->pc=%s; c->rt->svc(c,%s);' % (lit(nxt), r[1]))
+                out.append(' c->pc=%s; SWR_RTCALL(svc)(c,%s);' % (lit(nxt), r[1]))
             elif k == 'brk':
-                out.append(' c->pc=%s; c->rt->brk(c,%s,%s); return;' % (lit(x), lit(x), r[1])); continue
+                out.append(' c->pc=%s; SWR_RTCALL(brk)(c,%s,%s); return;' % (lit(x), lit(x), r[1])); continue
         # fell off the end
         if nxt not in sset or (i + 1 < len(s) and s[i + 1] != nxt):
             out.append(' ' + tail(nxt))
@@ -309,7 +309,7 @@ def gen_interp(step_mode=False):
     L.append(fname + '{')
     L.append(' u8* const M=c->mem;')
     if not step_mode:
-        L.append(' u64 pc=e; u32 w; if(c->rt->note_hint) c->rt->note_hint(e);')
+        L.append(' u64 pc=e; u32 w; if(SWR_RTCALL(note_hint)) SWR_RTCALL(note_hint)(e);')
         L.append(' for(;;){')
         L.append('  w=RD32(pc);')
     L.append('  switch(w>>21){')
@@ -337,11 +337,11 @@ def gen_interp(step_mode=False):
         if spec:
             L.append('  default: goto U_; }')
     if step_mode:
-        L.append(' U_: c->rt->undef(c,pc,w); return pc;')
+        L.append(' U_: SWR_RTCALL(undef)(c,pc,w); return pc;')
         L.append(' N_: return pc+4;')
         L.append('}')
     else:
-        L.append(' U_: c->pc=pc; c->rt->undef(c,pc,w); return;')
+        L.append(' U_: c->pc=pc; SWR_RTCALL(undef)(c,pc,w); return;')
         L.append(' N_: pc+=4; continue;')
         L.append(' J_: { GuestFn f_=swr_lookup(c,pc); if(f_!=swr_interp_entry){ f_(c,pc); return; } continue; }')
         L.append(' }')
@@ -360,15 +360,15 @@ def interp_body(r, step):
         if k == 'bl': return '{ u64 t_=%s; c->x[30]=pc+4; return t_; }' % r[1]
         if k == 'blr': return '{ u64 t_=%s; c->x[30]=pc+4; return t_; }' % r[1]
         if k in ('br', 'ret'): return 'return %s;' % r[1]
-        if k == 'svc': return 'c->pc=pc+4; c->rt->svc(c,%s); goto N_;' % r[1]
-        if k == 'brk': return 'c->rt->brk(c,pc,%s); return pc;' % r[1]
+        if k == 'svc': return 'c->pc=pc+4; SWR_RTCALL(svc)(c,%s); goto N_;' % r[1]
+        if k == 'brk': return 'SWR_RTCALL(brk)(c,pc,%s); return pc;' % r[1]
     if k == 'b': return 'pc=%s; goto J_;' % r[1]
     if k == 'bc': return 'if(%s){ pc=%s; goto J_; } goto N_;' % (r[1], r[2])
     if k == 'bl': return '{ u64 t_=%s; c->x[30]=pc+4; CALLDYN(t_); if(c->pc!=pc+4) return; goto N_; }' % r[1]
     if k == 'blr': return '{ u64 t_=%s; c->x[30]=pc+4; CALLDYN(t_); if(c->pc!=pc+4) return; goto N_; }' % r[1]
     if k == 'br': return 'pc=%s; goto J_;' % r[1]
     if k == 'ret': return 'c->pc=%s; return;' % r[1]
-    if k == 'svc': return 'c->pc=pc+4; c->rt->svc(c,%s); goto N_;' % r[1]
-    if k == 'brk': return 'c->pc=pc; c->rt->brk(c,pc,%s); return;' % r[1]
+    if k == 'svc': return 'c->pc=pc+4; SWR_RTCALL(svc)(c,%s); goto N_;' % r[1]
+    if k == 'brk': return 'c->pc=pc; SWR_RTCALL(brk)(c,pc,%s); return;' % r[1]
     raise ValueError(k)
 

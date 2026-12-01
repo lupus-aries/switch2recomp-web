@@ -59,6 +59,18 @@ typedef struct RtAPI {
   void (*wfe)(struct CPU* c);
 } RtAPI;
 
+/* calls from the game's code into the runtime. the web build calls them directly: the call through the RtAPI
+   pointer table was miscompiled by V8's baseline compiler (Liftoff) on some machines ("null function",
+   "table index is out of bounds" in svc wrappers, seen on an i9-13900K) */
+#if defined(__EMSCRIPTEN__)
+void swr_rtd_svc(struct CPU* c, u32 imm); void swr_rtd_undef(struct CPU* c, u64 pc, u32 w); void swr_rtd_note_hint(u64 pc);
+u64 swr_rtd_ticks(void); void swr_rtd_brk(struct CPU* c, u64 pc, u32 imm); void swr_rtd_fpcr_changed(struct CPU* c);
+void swr_rtd_sev(void); void swr_rtd_wfe(struct CPU* c);
+#define SWR_RTCALL(name) swr_rtd_##name
+#else
+#define SWR_RTCALL(name) c->rt->name
+#endif
+
 typedef struct CPU {
   u64 x[32];                 /* x[31] is SP, XZR is handled at translation time */
   u64 pc;

@@ -125,6 +125,11 @@ static void rt_sev(void){}
 static void rt_wfe(CPU* c){ (void)c; plat_yield(); }
 
 const RtAPI g_rtapi={swr_svc,rt_undef,rt_note_hint,rt_ticks,rt_brk,rt_fpcr,rt_sev,rt_wfe};
+#if defined(__EMSCRIPTEN__)
+void swr_rtd_svc(CPU* c, u32 imm){ swr_svc(c,imm); } void swr_rtd_undef(CPU* c, u64 pc, u32 w){ rt_undef(c,pc,w); } void swr_rtd_note_hint(u64 pc){ rt_note_hint(pc); }
+u64 swr_rtd_ticks(void){ return rt_ticks(); } void swr_rtd_brk(CPU* c, u64 pc, u32 imm){ rt_brk(c,pc,imm); } void swr_rtd_fpcr_changed(CPU* c){ rt_fpcr(c); }
+void swr_rtd_sev(void){ rt_sev(); } void swr_rtd_wfe(CPU* c){ rt_wfe(c); }
+#endif
 
 /* ============================================================ system errors */
 void crash_report(void* host_pc, void* fault, int sig){

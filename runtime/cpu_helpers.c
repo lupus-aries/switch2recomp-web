@@ -318,7 +318,7 @@ u64 swr_mrs(CPU* c, u32 r){
     case SYSREG(3,3,4,4,0): return c->fpcr;
     case SYSREG(3,3,4,4,1): return c->fpsr;
     case SYSREG(3,3,14,0,0): return 19200000;
-    case SYSREG(3,3,14,0,1): case SYSREG(3,3,14,0,2): return c->rt->ticks();
+    case SYSREG(3,3,14,0,1): case SYSREG(3,3,14,0,2): return SWR_RTCALL(ticks)();
     case SYSREG(3,3,0,0,7): return 4;              /* DCZID = 64 bytes */
     case SYSREG(3,3,0,0,1): return 0x8444C004u;    /* CTR_EL0 (A57) */
     case SYSREG(3,0,0,0,0): return 0x411FD071u;    /* MIDR */
@@ -331,7 +331,7 @@ void swr_msr(CPU* c, u32 r, u64 v){
   switch(r){
     case SYSREG(3,3,13,0,2): c->tpidr=v; break;
     case SYSREG(3,3,4,2,0): set_nzcv(c,(u32)(v>>28)); break;
-    case SYSREG(3,3,4,4,0): c->fpcr=(u32)v; if(c->rt->fpcr_changed) c->rt->fpcr_changed(c); break;
+    case SYSREG(3,3,4,4,0): c->fpcr=(u32)v; if(SWR_RTCALL(fpcr_changed)) SWR_RTCALL(fpcr_changed)(c); break;
     case SYSREG(3,3,4,4,1): c->fpsr=(u32)v; break;
     default: break;
   }

@@ -386,10 +386,10 @@ def _(g):
     if g.static:
         k = (g.v('CRm') << 3) | g.v('op2')
         if k == 1: return 'YIELD();'
-        if k == 2: return 'c->rt->wfe(c);'
-        if k in (4, 5): return 'c->rt->sev();'
+        if k == 2: return 'SWR_RTCALL(wfe)(c);'
+        if k in (4, 5): return 'SWR_RTCALL(sev)();'
         return ''
-    return '{ u32 k_=(%s<<3)|%s; if(k_==1) YIELD(); else if(k_==2) c->rt->wfe(c); else if(k_==4||k_==5) c->rt->sev(); }' % (g.f('CRm'), g.f('op2'))
+    return '{ u32 k_=(%s<<3)|%s; if(k_==1) YIELD(); else if(k_==2) SWR_RTCALL(wfe)(c); else if(k_==4||k_==5) SWR_RTCALL(sev)(); }' % (g.f('CRm'), g.f('op2'))
 
 
 @ins('CLREX', '11010101 00000011 0011 xxxx 010 11111')

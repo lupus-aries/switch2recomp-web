@@ -117,7 +117,11 @@ extern u64 g_heap_region, g_alias_base;
 extern u64 g_alias_size, g_stack_base, g_kern_base, g_kern_end;
 #define ALIAS_SIZE     g_alias_size
 #define STACK_BASE     g_stack_base
+#if defined(__EMSCRIPTEN__)
+#define STACK_SIZE     0x40000000ull      /* web layout: 1 GB, the kernel region starts right after (mem.c) */
+#else
 #define STACK_SIZE     0x100000000ull
+#endif
 #define KERN_BASE      g_kern_base        /* TLS, kernel stacks, our own shmem */
 #define KERN_END       g_kern_end
 extern int g_as36;
