@@ -33,7 +33,10 @@ addToLibrary({
         console.log('wgl: WebGPU ready (' + (ad.info ? ad.info.vendor + ' ' + ad.info.architecture : '') + '), features ' + feats.join(','));
       } catch (e) { console.error('wgl: no WebGPU', e); }
       _glq_web_ready(ok);
-      if (ok) WGL.loop();
+      if (ok) { WGL.loop(); setInterval(() => { var f = WGL.frames || 0;
+        if (WGL.parkedN && Date.now() - WGL.parkT > 5000) console.warn('wgl: GL queue waiting for the GPU for ' + ((Date.now() - WGL.parkT) / 1000 | 0) + ' s (' + WGL.parkWhat + ')');
+        else if (f == WGL.lastF) console.warn('wgl: no new frame in 5 s (pumps ' + (WGL.pumps || 0) + ', draws ' + JSON.stringify(WGL.stats || {}) + ')');
+        WGL.lastF = f; }, 5000); }
     },
     // glsl2wgsl.wasm (web/glsl2wgsl): naga with the rewrite of the runtime's GLSL
     async loadG2W() {
@@ -49,7 +52,7 @@ addToLibrary({
     // the queue runner: run queued GL calls, then come back when there's more or a parked call is done
     loop() {
       if (WGL.parkedN) return;
-      var more = _glq_web_pump();
+      var more = _glq_web_pump(); WGL.pumps = (WGL.pumps || 0) + 1;
       if (WGL.parkedN) return;
       if (more) { WGL.soon(); return; }
       var a = Number(_glq_web_head_addr()), v = HEAP32[a / 4];
@@ -59,7 +62,7 @@ addToLibrary({
       } else setTimeout(() => WGL.loop(), 1);
     },
     soon() { if (!WGL.mc) { WGL.mc = new MessageChannel(); WGL.mc.port1.onmessage = () => WGL.loop(); } WGL.mc.port2.postMessage(0); },
-    park(promise) { WGL.parkedN++; promise.catch(e => console.error('wgl: readback', e)).finally(() => { WGL.parkedN--; _glq_web_unpark(); if (!WGL.parkedN) WGL.loop(); }); },
+    park(promise, what) { WGL.parkedN++; WGL.parkWhat = what || '?'; WGL.parkT = Date.now(); promise.catch(e => console.error('wgl: readback', e)).finally(() => { WGL.parkedN--; _glq_web_unpark(); if (!WGL.parkedN) WGL.loop(); }); },
 
     init() {
       var st = WGL.st = {
@@ -707,7 +710,7 @@ addToLibrary({
           }
         }
         rb.unmap(); rb.destroy();
-      }));
+      }), 'readPixels');
     },
     // debug (?wgldump=N on game.js): every render target of frame N goes to the page as swrDump(name, bitmap)
     dump() {
@@ -866,7 +869,7 @@ addToLibrary({
     var b = WGL.buf[WGL.bound(t)]; if (!b || !b.gpu || size <= 0) return;
     var n = (size + 3) & ~3, rb = WGL.dev.createBuffer({ size: n, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     WGL.endPass(); WGL.encoder().copyBufferToBuffer(b.gpu, off, rb, 0, n); WGL.submit();
-    WGL.park(rb.mapAsync(GPUMapMode.READ).then(() => { HEAPU8.set(new Uint8Array(rb.getMappedRange()).subarray(0, size), data); rb.destroy(); }));
+    WGL.park(rb.mapAsync(GPUMapMode.READ).then(() => { HEAPU8.set(new Uint8Array(rb.getMappedRange()).subarray(0, size), data); rb.destroy(); }), 'getBufferSubData');
   },
 
   // ---------- vertex arrays

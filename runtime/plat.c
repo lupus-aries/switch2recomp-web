@@ -499,9 +499,17 @@ int g_ww_ok;
 int plat_ww_collect(u8* base, u64 size, void (*cb)(u64)){ (void)base; (void)size; (void)cb; return -1; }
 
 #if defined(__EMSCRIPTEN__)
-/* web: no page protection. the guest window is one calloc'ed block of wasm64 memory (fresh pages are zero and
-   only cost memory once touched); decommit zeroes instead of unmapping */
-u8* plat_vm_reserve(u64 size){ return (u8*)calloc(1,size); }
+/* web: no page protection. the guest window comes straight from sbrk: memory.grow pages are zero and cost RAM only
+   once touched. calloc would memset all 13 GB (dlmalloc without mmap always clears) and the tab dies of OOM on
+   machines with less free RAM. only the part below the old heap end may be dirty (dlmalloc trims top with sbrk<0) */
+#include <emscripten/heap.h>
+u8* plat_vm_reserve(u64 size){
+  uintptr_t old_end=(uintptr_t)emscripten_get_heap_size();
+  u8* p=(u8*)sbrk(0); uintptr_t pad=(0x10000-((uintptr_t)p&0xFFFF))&0xFFFF;
+  if(sbrk((intptr_t)(pad+size))==(void*)-1) return NULL;
+  p+=pad;
+  if((uintptr_t)p<old_end) memset(p,0,(old_end-(uintptr_t)p)<size? old_end-(uintptr_t)p : size);
+  return p; }
 void plat_vm_readonly(u8* p, u64 size){ (void)p; (void)size; }
 int plat_vm_commit(u8* p, u64 size){ (void)p; (void)size; return 0; }
 #else
@@ -525,7 +533,11 @@ int plat_identity_early(void){
   g_identity_mem=1; return 1; }
 
 #if defined(__EMSCRIPTEN__)
-void plat_vm_decommit(u8* p, u64 size){ memset(p,0,size); }
+/* skip pages already zero: reading an untouched page does not commit it, writing would */
+void plat_vm_decommit(u8* p, u64 size){
+  for(u64 o=0;o<size;o+=0x1000){ u64 n=size-o<0x1000? size-o : 0x1000; const u64* q=(const u64*)(p+o); u64 acc=0;
+    for(u64 i=0;i<n/8;i++) acc|=q[i];
+    if(acc || (n&7)) memset(p+o,0,n); } }
 #else
 void plat_vm_decommit(u8* p, u64 size){ madvise(p,size,MADV_DONTNEED); mprotect(p,size,PROT_NONE); }
 #endif
